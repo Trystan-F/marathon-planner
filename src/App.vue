@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, watch } from 'vue';
+import { computed, onMounted, onUnmounted, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import AppShell from './components/AppShell.vue';
 import { usePlanner } from './stores/planner';
@@ -27,6 +27,25 @@ watch(
   },
   { immediate: true },
 );
+
+function placeNavAboveBrowserChrome(): void {
+  const viewport = window.visualViewport;
+  const overlap = viewport ? Math.max(0, window.innerHeight - viewport.height - viewport.offsetTop) : 0;
+  document.documentElement.style.setProperty('--browser-bottom', `${overlap}px`);
+}
+
+onMounted(() => {
+  placeNavAboveBrowserChrome();
+  window.visualViewport?.addEventListener('resize', placeNavAboveBrowserChrome);
+  window.visualViewport?.addEventListener('scroll', placeNavAboveBrowserChrome);
+  window.addEventListener('orientationchange', placeNavAboveBrowserChrome);
+});
+
+onUnmounted(() => {
+  window.visualViewport?.removeEventListener('resize', placeNavAboveBrowserChrome);
+  window.visualViewport?.removeEventListener('scroll', placeNavAboveBrowserChrome);
+  window.removeEventListener('orientationchange', placeNavAboveBrowserChrome);
+});
 </script>
 
 <template>

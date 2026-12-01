@@ -6,6 +6,7 @@ import { addDays, todayIso, weekStartMonday } from '../domain/dates';
 import { uid } from '../domain/ids';
 import { createInitialData } from '../domain/initial';
 import { assessReadiness } from '../domain/readiness';
+import { tickSession, untickSession } from '../domain/completion';
 import { addOptionalEasyRun, setWeekMode } from '../domain/schedule';
 import { createBrowserStore, readAppData, writeAppData, type KeyValueStore } from '../domain/storage';
 import type {
@@ -185,6 +186,14 @@ export const usePlanner = defineStore('planner', () => {
     current.notes = notes;
   }
 
+  function setDone(sessionId: string, done: boolean): void {
+    const result = done
+      ? tickSession(data.value.sessions, data.value.logs, sessionId, uid('log'))
+      : untickSession(data.value.sessions, data.value.logs, sessionId);
+    data.value.sessions = result.sessions;
+    data.value.logs = result.logs;
+  }
+
   function saveLog(entry: RunLog, sessionStatus?: 'completed' | 'partial'): void {
     const index = data.value.logs.findIndex((log) => log.id === entry.id);
     if (index >= 0) data.value.logs[index] = entry;
@@ -305,6 +314,7 @@ export const usePlanner = defineStore('planner', () => {
     moveSession,
     skipSession,
     updateNotes,
+    setDone,
     saveLog,
     deleteLog,
     apply,
