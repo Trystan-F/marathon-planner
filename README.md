@@ -31,7 +31,7 @@ Open the URL Vite prints. The first screen asks you to confirm the race and reco
 | `npm run build` | Production build in `dist/` |
 | `npm run preview` | Serve the production build |
 
-GitHub Actions runs typecheck, tests and build on pull requests and on pushes to `main`. A push to `main` also deploys `dist/` to GitHub Pages.
+GitHub Actions runs typecheck, tests and build on pull requests and on pushes to `main`. A push to `main`, or a manual run of the same workflow, also deploys `dist/` to GitHub Pages.
 
 ## Pages
 
@@ -41,7 +41,7 @@ https://trystan-f.github.io/marathon-planner/
 
 Vite’s `base` is `/marathon-planner/`. Routing uses the URL hash (`/#/calendar`), so refreshes work on GitHub Pages without a server. A copy of `index.html` is also written to `dist/404.html`. The PWA manifest `start_url` and `scope`, and the service worker, use the same subpath.
 
-**One-time setup:** in the GitHub repo, open **Settings → Pages → Build and deployment** and set **Source** to **GitHub Actions**. The first deployment runs from `.github/workflows/pages.yml` after a push to `main`.
+Pages source is **GitHub Actions** (`.github/workflows/pages.yml`). You can start a fresh deploy from the Actions tab with **Run workflow**. Re-running a failed attempt deletes any earlier `github-pages` artifact from that run before uploading, so the deploy step does not see two artifacts with the same name.
 
 ## Architecture
 
@@ -81,4 +81,4 @@ src/components/ Shell, workout steps, suggestions, mileage chart.
 - The service worker caches the app shell after the first visit. Your training data lives in IndexedDB and is not uploaded.
 - English (UK) only. One schema version; older or newer backup files are rejected.
 - Holiday dates are never invented. You add travel and ski blocks yourself.
-- GitHub Pages will 404 until the repository source is set to GitHub Actions, as above.
+- The live site appears only after a successful Pages deploy from `main`.

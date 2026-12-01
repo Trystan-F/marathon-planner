@@ -4,11 +4,13 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
   pages: write
   id-token: write
+  actions: write
 
 concurrency:
   group: pages-${{ github.ref }}
@@ -35,7 +37,7 @@ jobs:
         run: npm run build
 
   deploy:
-    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     needs: check
     runs-on: ubuntu-latest
     environment:
@@ -53,6 +55,19 @@ jobs:
         run: npm ci
       - name: Build
         run: npm run build
+      # Artifacts belong to the workflow run, not the attempt. A re-run
+      # otherwise leaves the first github-pages artifact in place, and
+      # deploy-pages aborts when it finds two of that name.
+      - name: Remove earlier Pages artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ids="$(gh api --paginate "/repos/${{ github.repository }}/actions/runs/${{ github.run_id }}/artifacts" \
+            --jq '.artifacts[] | select(.name == "github-pages" and .expired == false) | .id')"
+          for id in $ids; do
+            echo "Deleting artifact $id"
+            gh api -X DELETE "/repos/${{ github.repository }}/actions/artifacts/${id}"
+          done
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v3
         with:
