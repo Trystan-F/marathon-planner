@@ -1,0 +1,10 @@
+name = "marathon-planner-garmin"
+main = "src/index.ts"
+compatibility_date = "2025-09-01"
+workers_dev = true
+
+# Create the namespace, then replace this id:
+#   npx wrangler kv namespace create GARMIN_TOKENS
+[[kv_namespaces]]
+binding = "GARMIN_TOKENS"
+id = "REPLACE_WITH_KV_NAMESPACE_ID"

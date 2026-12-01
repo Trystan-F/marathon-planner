@@ -71,9 +71,48 @@ src/components/ Shell, workout steps, suggestions, mileage chart.
 - Hiking and skiing kilometres are cross-training, not running. Chip time and GPS time are separate fields.
 - A fourth run exists only if you turn it on and add it yourself.
 
+## Send to Garmin
+
+The Pages app can ask a Cloudflare Worker to create a structured workout in the owner's Garmin Connect account and put it on the session date. The browser never sees the Garmin email or password. Copy-to-clipboard and a `.FIT` download stay on the session as fallbacks.
+
+This uses Garmin's unofficial Connect sign-in and `workout-service` endpoints, the same family of calls as `python-garminconnect`. It was not exercised against a live Garmin account in this repository. Garmin can change the login, block datacentre addresses, or require a captcha. A verification code is supported for the mobile SSO MFA step. A captcha is not.
+
+### One-time worker setup
+
+1. Create a free Cloudflare account and install Node 22.
+2. From `worker/`: `npm install`, then `npx wrangler login`.
+3. Create KV and paste the id into `worker/wrangler.toml` in place of `REPLACE_WITH_KV_NAMESPACE_ID`:
+
+   ```bash
+   npx wrangler kv namespace create GARMIN_TOKENS
+   ```
+
+4. Store secrets. These commands prompt; do not put the values in the repo or in the Pages app:
+
+   ```bash
+   npx wrangler secret put GARMIN_EMAIL
+   npx wrangler secret put GARMIN_PASSWORD
+   npx wrangler secret put ACCESS_TOKEN
+   ```
+
+   `ACCESS_TOKEN` is a long random string you invent (`openssl rand -hex 32`). It is not the Garmin password.
+5. `npx wrangler deploy`. Note the `*.workers.dev` URL.
+6. On the Pages site, open Settings → Send to Garmin, paste that URL and the same access token, and save. They stay in this browser.
+
+The worker only accepts requests whose `Origin` is `https://trystan-f.github.io`.
+
+### Risks
+
+- The login flow is unofficial and can break without notice. Garth, the older library, already stopped working after a Garmin auth change.
+- Cloudflare's network can be rate-limited or shown a captcha. The worker reports that; it cannot solve a captcha.
+- If MFA is enabled, the first send asks for the code. The code is posted to your worker, not stored as a Garmin password.
+- A refresh token in Workers KV can keep the Garmin session alive. Treat the KV namespace like a password store.
+- Scheduling puts the workout on the Garmin calendar. The watch still needs its normal sync, or Send to device inside Garmin Connect.
+- The `.FIT` file follows the public FIT workout profile. Import it only as a fallback; it was not confirmed on a device.
+
 ## Known limitations
 
-- No Garmin, WHOOP, GPX, FIT or calendar connection. Workout copy is plain text you paste yourself. Nothing is sent to a watch.
+- Garmin Connect sending depends on an unofficial API and a Cloudflare Worker you deploy yourself. Nothing is sent until you tap Send to Garmin. WHOOP, GPX and calendar sync are not included.
 - No accounts, cloud sync, or AI-written plans. The rules engine is deterministic.
 - Fuel, pace and readiness notes are planning reminders, not medical, dietetic or coaching clearance.
 - Heart rate is whatever you type. It is not interpreted as rhythm, safety or a fitness ceiling.

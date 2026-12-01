@@ -6,6 +6,8 @@ import { isValidDate } from '../domain/dates';
 import { breakfastReminder, estimateFuel, fuelBand, waterReminder } from '../domain/fuel';
 import { formatDuration, formatKm, formatUkDate, weekdayLong } from '../domain/format';
 import { PRIORITY_LABEL, RUN_LABEL, sessionStatusLabel } from '../domain/labels';
+import { fitFileName, sessionToFitFile } from '../domain/fitWorkout';
+import { sessionToGarminWorkout } from '../domain/garminWorkout';
 import { moveWarnings } from '../domain/schedule';
 import { workoutToPlainText } from '../domain/workout';
 import { usePlanner } from '../stores/planner';
@@ -16,6 +18,11 @@ const copyState = ref('');
 const moveDate = ref('');
 const warnings = ref<string[]>([]);
 const notes = ref('');
+const garminStatus = ref<'idle' | 'sending' | 'mfa' | 'done' | 'error'>('idle');
+const garminMessage = ref('');
+const mfaToken = ref('');
+const mfaCode = ref('');
+const mfaMethod = ref('email');
 
 const session = computed(() => planner.data.sessions.find((item) => item.id === route.params.id));
 const logs = computed(() => planner.data.logs.filter((log) => log.sessionId === session.value?.id));
@@ -54,6 +61,92 @@ const fuel = computed(() => {
 
 function printPage(): void {
   window.print();
+}
+
+function workerEndpoint(path: string): string | null {
+  const raw = planner.data.garmin.workerUrl.trim();
+  if (!raw.startsWith('https://')) return null;
+  return `${raw.replace(/\/$/, '')}${path}`;
+}
+
+function downloadFit(): void {
+  if (!session.value) return;
+  const bytes = sessionToFitFile(session.value);
+  const copy = new Uint8Array(bytes.byteLength);
+  copy.set(bytes);
+  const blob = new Blob([copy.buffer], { type: 'application/octet-stream' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = fitFileName(session.value);
+  link.click();
+  URL.revokeObjectURL(url);
+}
+
+async function postGarmin(path: string, body: unknown): Promise<void> {
+  const endpoint = workerEndpoint(path);
+  const token = planner.data.garmin.accessToken.trim();
+  if (!endpoint || !token) {
+    garminStatus.value = 'error';
+    garminMessage.value = 'Add the worker URL and access token in Settings before sending.';
+    return;
+  }
+  garminStatus.value = 'sending';
+  garminMessage.value = '';
+  try {
+    const response = await fetch(endpoint, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${token}`,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify(body),
+    });
+    const payload = await response.json() as {
+      ok?: boolean;
+      code?: string;
+      error?: string;
+      mfaToken?: string;
+      method?: string;
+      workoutId?: number;
+      date?: string;
+    };
+    if (payload.code === 'mfa_required' && payload.mfaToken) {
+      mfaToken.value = payload.mfaToken;
+      mfaMethod.value = payload.method || 'email';
+      garminStatus.value = 'mfa';
+      garminMessage.value = 'Garmin asked for a verification code. Enter it here. It is sent only to your worker.';
+      return;
+    }
+    if (!response.ok || payload.ok !== true || payload.workoutId == null) {
+      garminStatus.value = 'error';
+      garminMessage.value = payload.error || `Garmin send failed (${response.status}).`;
+      return;
+    }
+    garminStatus.value = 'done';
+    garminMessage.value = `Sent. Workout ${payload.workoutId} is on ${payload.date ?? session.value?.date} in Garmin Connect. Sync the watch, or use Send to device in Garmin Connect.`;
+  } catch {
+    garminStatus.value = 'error';
+    garminMessage.value = 'The worker could not be reached. Check the URL and that Pages is allowed by the worker.';
+  }
+}
+
+async function sendGarmin(): Promise<void> {
+  if (!session.value) return;
+  let workout;
+  try {
+    workout = sessionToGarminWorkout(session.value);
+  } catch (error) {
+    garminStatus.value = 'error';
+    garminMessage.value = error instanceof Error ? error.message : 'This session could not be mapped.';
+    return;
+  }
+  await postGarmin('/v1/workouts', { workout, date: session.value.date });
+}
+
+async function submitMfa(): Promise<void> {
+  if (!mfaCode.value.trim() || !mfaToken.value) return;
+  await postGarmin('/v1/mfa', { mfaToken: mfaToken.value, code: mfaCode.value.trim() });
 }
 
 async function copyWorkout(): Promise<void> {
@@ -104,11 +197,18 @@ function saveNotes(): void {
       <WorkoutPreview :session="session" />
     </section>
     <div class="cluster no-print">
-      <button type="button" class="btn btn-primary" @click="copyWorkout">Copy for Garmin Connect</button>
+      <button type="button" class="btn btn-primary" @click="sendGarmin" :disabled="garminStatus === 'sending'">Send to Garmin</button>
+      <button type="button" class="btn btn-ghost" @click="copyWorkout">Copy for Garmin Connect</button>
+      <button type="button" class="btn btn-ghost" @click="downloadFit">Download .FIT</button>
       <button type="button" class="btn btn-ghost" @click="printPage">Print</button>
       <RouterLink class="btn btn-ghost" :to="{ name: 'log-session', params: { sessionId: session.id } }">Log this run</RouterLink>
     </div>
-    <p class="fine">Copy the steps into Garmin Connect yourself. This app does not send a workout to a watch.</p>
+    <p v-if="garminMessage" class="banner" :class="garminStatus === 'error' ? 'banner-stop' : garminStatus === 'done' ? 'banner-info' : 'banner-warn'" role="status">{{ garminMessage }}</p>
+    <form v-if="garminStatus === 'mfa' || (garminStatus === 'sending' && mfaToken)" class="card stack no-print" @submit.prevent="submitMfa">
+      <label class="field"><span>Garmin verification code ({{ mfaMethod }})</span><input v-model="mfaCode" inputmode="numeric" autocomplete="one-time-code" /></label>
+      <button class="btn btn-primary" type="submit" :disabled="garminStatus === 'sending'">Verify and send</button>
+    </form>
+    <p class="fine">Copy the steps into Garmin Connect yourself. Send to Garmin uses your worker and does not put a Garmin password in this browser. The .FIT file is a local fallback.</p>
     <pre v-if="copyState" class="card fine">{{ copyState }}</pre>
 
     <section v-if="(session.plannedMetres ?? 0) >= 14000 || session.type === 'race'" class="card stack">

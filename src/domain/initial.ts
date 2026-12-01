@@ -590,5 +590,6 @@ export function createInitialData(): AppData {
     raceResults: defaultResults(),
     changes: [],
     dismissedProposalIds: [],
+    garmin: { workerUrl: '', accessToken: '' },
   };
 }

@@ -6,3 +6,6 @@ dist-ssr
 coverage
 .DS_Store
 *.tsbuildinfo
+.wrangler
+.dev.vars
+worker/node_modules
