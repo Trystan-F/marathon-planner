@@ -20,17 +20,17 @@ def write_png(path: Path, size: int) -> None:
             ny = y / (size - 1)
             margin = 0.06
             if nx < margin or ny < margin or nx > 1 - margin or ny > 1 - margin:
-                r, g, b = 28, 25, 21
+                r, g, b = 14, 17, 22
             else:
-                r, g, b = 28, 25, 21
+                r, g, b = 14, 17, 22
             cx, cy = 0.50, 0.56
             dx = (nx - cx) / 0.34
             dy = (ny - cy) / 0.34
             dist = math.hypot(dx, dy)
             if 0.78 < dist < 0.98 and ny < 0.62:
-                r, g, b = 228, 255, 106
+                r, g, b = 96, 165, 250
             if abs(ny - 0.72) < 0.015 and abs(nx - 0.5) < 0.18:
-                r, g, b = 247, 243, 234
+                r, g, b = 124, 179, 255
             raw.extend((r, g, b, 255))
     png = b"\x89PNG\r\n\x1a\n"
     png += chunk(b"IHDR", struct.pack(">IIBBBBB", size, size, 8, 6, 0, 0, 0))
