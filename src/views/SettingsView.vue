@@ -293,6 +293,23 @@ function setGel(value: string): void {
     </section>
 
     <section class="card stack">
+      <h2>Send to Garmin</h2>
+      <p class="fine">
+        The Garmin email and password stay in the Cloudflare Worker, not in this browser.
+        Here you only save the worker address and the shared access token. Both remain on this device.
+      </p>
+      <label class="field">
+        <span>Worker URL</span>
+        <input v-model="planner.data.garmin.workerUrl" type="url" inputmode="url" placeholder="https://marathon-planner-garmin.your-name.workers.dev" autocomplete="off" />
+      </label>
+      <label class="field">
+        <span>Access token</span>
+        <input v-model="planner.data.garmin.accessToken" type="password" autocomplete="off" />
+      </label>
+      <p class="fine">Send to Garmin on a session posts the planned steps to that worker. The copy button and the .FIT download stay available either way.</p>
+    </section>
+
+    <section class="card stack">
       <h2>Backup</h2>
       <div class="cluster">
         <button type="button" class="btn btn-primary" @click="exportJson">Export JSON</button>

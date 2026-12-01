@@ -84,6 +84,15 @@ export function validateAppData(value: unknown): Validation {
       if (log[key] !== undefined && !nonNegative(log[key])) return fail(`Log ${log.id} has a bad ${key}.`);
     }
   }
+  if (value.garmin == null) {
+    value.garmin = { workerUrl: '', accessToken: '' };
+  } else if (
+    !isRecord(value.garmin)
+    || typeof value.garmin.workerUrl !== 'string'
+    || typeof value.garmin.accessToken !== 'string'
+  ) {
+    return fail('garmin settings must be a worker URL and an access token.');
+  }
   for (const result of raceResults) {
     if (!isRecord(result)) return fail('A race result is not an object.');
     if (typeof result.id !== 'string' || !isValidDate(String(result.date))) return fail('A race result is incomplete.');

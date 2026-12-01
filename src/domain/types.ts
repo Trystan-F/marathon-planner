@@ -273,6 +273,13 @@ export type Proposal = {
   goalReview?: GoalReview;
 };
 
+export type GarminSettings = {
+  /** Cloudflare Worker origin, for example https://marathon-planner-garmin.example.workers.dev */
+  workerUrl: string;
+  /** Shared secret for the worker. Not a Garmin password. */
+  accessToken: string;
+};
+
 export type AppData = {
   schemaVersion: 1;
   onboarded: boolean;
@@ -288,6 +295,7 @@ export type AppData = {
   raceResults: RaceResult[];
   changes: PlanChange[];
   dismissedProposalIds: string[];
+  garmin: GarminSettings;
 };
 
 export const SCHEMA_VERSION = 1 as const;
