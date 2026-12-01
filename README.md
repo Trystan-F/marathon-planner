@@ -1,1 +1,84 @@
-# marathon-planner
+# Marathon Planner
+
+A personal, mobile-first planner for a first marathon on **14 March 2027**. It keeps two priority runs (a midweek session and a weekend long run) and treats a third easy run as optional. Suggestions are explained and applied only after you confirm them.
+
+The app is a training planner. It does not diagnose, clear you to train, or promise a finishing time.
+
+## Privacy
+
+Age, height, weight, clinician guidance, injury notes and symptoms are entered in the app and stored on the device (IndexedDB, with localStorage as a fallback). They are not in the source tree and are not sent anywhere. The app makes no network calls with your data.
+
+Race date, distance, goal times, a 2–3 run week, and the recent 10K results in the seed plan are editable defaults.
+
+## Setup
+
+Node.js 22 or newer.
+
+```bash
+npm install
+npm run dev
+```
+
+Open the URL Vite prints. The first screen asks you to confirm the race and record clinician guidance before the planner will treat hard sessions as available.
+
+## Commands
+
+| Command | What it does |
+|---|---|
+| `npm run dev` | Vite dev server |
+| `npm run typecheck` | `vue-tsc` in strict mode |
+| `npm test` | Vitest unit tests for planning, rescheduling, fuel and backup |
+| `npm run build` | Production build in `dist/` |
+| `npm run preview` | Serve the production build |
+
+GitHub Actions runs typecheck, tests and build on pull requests and on pushes to `main`. A push to `main` also deploys `dist/` to GitHub Pages.
+
+## Pages
+
+The site is intended to be served at:
+
+https://trystan-f.github.io/marathon-planner/
+
+Vite’s `base` is `/marathon-planner/`. Routing uses the URL hash (`/#/calendar`), so refreshes work on GitHub Pages without a server. A copy of `index.html` is also written to `dist/404.html`. The PWA manifest `start_url` and `scope`, and the service worker, use the same subpath.
+
+**One-time setup:** in the GitHub repo, open **Settings → Pages → Build and deployment** and set **Source** to **GitHub Actions**. The first deployment runs from `.github/workflows/pages.yml` after a push to `main`.
+
+## Architecture
+
+```
+src/domain/     Pure planning code and tests. No Vue.
+src/stores/     Pinia store. Loads and saves one AppData document.
+src/views/      Screens: setup, today, calendar, session, log, progress, settings.
+src/components/ Shell, workout steps, suggestions, mileage chart.
+```
+
+- **Dates** are `YYYY-MM-DD` calendar dates. Week arithmetic uses UTC date parts so a race day does not shift across timezones. “Today” is the Europe/London calendar date. Weeks start on Monday.
+- **Distances** are metres, **durations** are seconds, **paces** are seconds per kilometre. The marathon pace uses 42.195 km, not 42 km.
+- **The seed plan** is 15 weeks from 30 November 2026 through 8 March 2027. The marathon is a single session on Sunday 14 March 2027. It is a conditional baseline: the adaptation engine may hold or shorten, and it never increases a distance on its own.
+- **Suggestions** come from `evaluate()` in `src/domain/adapt.ts`. Safety and injury rules outrank scheduling. Each suggestion lists the reason, the sessions that would change, the ones that would not, and the projected mileage. Applying one writes a change record. Undo restores future sessions and does not edit logs.
+- **Workouts** are ordered steps, including repeat groups. A timed recovery is labelled as an estimated distance. `omitFinalRecovery` means the recovery is between reps only.
+- **Fuel** estimates use duration (or an easy-pace estimate), a carbohydrate target and the grams in one gel. Empty or invalid numbers do not produce `NaN` or `Infinity`.
+- **Persistence** is schema version 1. Export is JSON for a full backup and CSV for workout summaries. Import validates the document before replacing local data.
+
+## Product rules that matter
+
+- Two-run weeks skip the optional run. Completed logs stay. A skipped optional run is labelled “Not this week”, not as a failure.
+- Missed kilometres are not added to another day.
+- Pending, unknown, restricted or absent clearance blocks strenuous prescriptions and long-run progression. You can still log what you did.
+- Chest pain, fainting, severe breathlessness, sustained palpitations and exertional dizziness stop automatic prescriptions and show UK urgent-help guidance, including 999 when the symptom is an emergency.
+- Hard padel, tennis or a poor recovery can turn Wednesday easy. A hard Friday is not stacked in front of a Saturday long run.
+- Travel and ski blocks are cutback weeks. Taper weeks do not catch up.
+- Hiking and skiing kilometres are cross-training, not running. Chip time and GPS time are separate fields.
+- A fourth run exists only if you turn it on and add it yourself.
+
+## Known limitations
+
+- No Garmin, WHOOP, GPX, FIT or calendar connection. Workout copy is plain text you paste yourself. Nothing is sent to a watch.
+- No accounts, cloud sync, or AI-written plans. The rules engine is deterministic.
+- Fuel, pace and readiness notes are planning reminders, not medical, dietetic or coaching clearance.
+- Heart rate is whatever you type. It is not interpreted as rhythm, safety or a fitness ceiling.
+- Drag-and-drop moving works with a mouse. On a phone, use the date field on the session.
+- The service worker caches the app shell after the first visit. Your training data lives in IndexedDB and is not uploaded.
+- English (UK) only. One schema version; older or newer backup files are rejected.
+- Holiday dates are never invented. You add travel and ski blocks yourself.
+- GitHub Pages will 404 until the repository source is set to GitHub Actions, as above.

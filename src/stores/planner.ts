@@ -1,0 +1,326 @@
+import { defineStore } from 'pinia';
+import { computed, ref, watch } from 'vue';
+import { applyProposal, evaluate, findActiveFlags, toEngineInput, undoChange } from '../domain/adapt';
+import { parseBackup } from '../domain/backup';
+import { addDays, todayIso, weekStartMonday } from '../domain/dates';
+import { uid } from '../domain/ids';
+import { createInitialData } from '../domain/initial';
+import { assessReadiness } from '../domain/readiness';
+import { addOptionalEasyRun, setWeekMode } from '../domain/schedule';
+import { createBrowserStore, readAppData, writeAppData, type KeyValueStore } from '../domain/storage';
+import type {
+  AppData,
+  AvailabilityOverride,
+  Commitment,
+  CrossTrainingLog,
+  ExerciseGuidance,
+  LocalDate,
+  PlanChange,
+  Proposal,
+  RaceResult,
+  RecoveryCheckIn,
+  RunLog,
+} from '../domain/types';
+
+function clonePlain<T>(value: T): T {
+  return JSON.parse(JSON.stringify(value)) as T;
+}
+
+let kv: KeyValueStore | null = null;
+
+export function setPlannerStorage(store: KeyValueStore): void {
+  kv = store;
+}
+
+function bucket(): KeyValueStore {
+  if (!kv) kv = createBrowserStore();
+  return kv;
+}
+
+export type OnboardingInput = {
+  displayName: string;
+  raceName: string;
+  raceDate: LocalDate;
+  distanceMetres: number;
+  primaryGoalSeconds: number;
+  secondaryGoalSeconds: number;
+  fallbackGoalSeconds: number;
+  fallbackLabel: string;
+  guidance: ExerciseGuidance;
+  guidanceNotes: string;
+  restrictions: string;
+  ageYears: number | null;
+  heightCm: number | null;
+  weightKg: number | null;
+  preferredRunsPerWeek: 2 | 3;
+  recentToleratedLongRunMetres: number | null;
+};
+
+export const usePlanner = defineStore('planner', () => {
+  const data = ref<AppData>(createInitialData());
+  const hydrated = ref(false);
+  const persistError = ref<string | null>(null);
+  const corrupt = ref(false);
+  const today = computed(() => todayIso());
+  let allowPersist = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+
+  const engineInput = computed(() => toEngineInput(data.value, today.value));
+  const proposals = computed(() =>
+    evaluate(engineInput.value).filter(
+      (item) => item.rule === 'safety' || !data.value.dismissedProposalIds.includes(item.id),
+    ),
+  );
+  const flags = computed(() => findActiveFlags(engineInput.value));
+  const readiness = computed(() => assessReadiness(engineInput.value));
+
+  watch(
+    data,
+    () => {
+      if (!allowPersist) return;
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        void flush();
+      }, 200);
+    },
+    { deep: true },
+  );
+
+  async function flush(): Promise<void> {
+    clearTimeout(timer);
+    if (!allowPersist) return;
+    try {
+      await writeAppData(bucket(), clonePlain(data.value));
+      persistError.value = null;
+    } catch {
+      persistError.value = 'Could not save on this device. The latest edit is still on screen.';
+    }
+  }
+
+  async function hydrate(): Promise<void> {
+    const result = await readAppData(bucket());
+    if (result.status === 'ok') data.value = result.data;
+    if (result.status === 'invalid') {
+      corrupt.value = true;
+      persistError.value = `Saved data could not be read (${result.error}). It has been left in place.`;
+      hydrated.value = true;
+      allowPersist = false;
+      return;
+    }
+    hydrated.value = true;
+    allowPersist = true;
+  }
+
+  function remember(summary: string, reason: string, snapshots: PlanChange['sessionSnapshots'], raceSnapshot?: AppData['race']): void {
+    data.value.changes.unshift({
+      id: uid('change'),
+      at: new Date().toISOString(),
+      summary,
+      reason,
+      sessionSnapshots: snapshots.map((session) => clonePlain(session)),
+      ...(raceSnapshot ? { raceSnapshot: clonePlain(raceSnapshot) } : {}),
+      undone: false,
+    });
+  }
+
+  function completeOnboarding(input: OnboardingInput): void {
+    data.value.profile.displayName = input.displayName.trim();
+    data.value.profile.guidance = input.guidance;
+    data.value.profile.guidanceNotes = input.guidanceNotes.trim();
+    data.value.profile.restrictions = input.restrictions.trim();
+    data.value.profile.ageYears = input.ageYears;
+    data.value.profile.heightCm = input.heightCm;
+    data.value.profile.weightKg = input.weightKg;
+    data.value.profile.preferredRunsPerWeek = input.preferredRunsPerWeek;
+    data.value.profile.recentToleratedLongRunMetres = input.recentToleratedLongRunMetres;
+    data.value.race.name = input.raceName.trim() || 'First marathon';
+    data.value.race.date = input.raceDate;
+    data.value.race.distanceMetres = input.distanceMetres;
+    data.value.race.primaryGoalSeconds = input.primaryGoalSeconds;
+    data.value.race.secondaryGoalSeconds = input.secondaryGoalSeconds;
+    data.value.race.fallbackGoalSeconds = input.fallbackGoalSeconds;
+    data.value.race.fallbackLabel = input.fallbackLabel.trim() || 'A healthy finish';
+    for (const week of data.value.weeks) {
+      if (addDays(week.weekStart, 6) < today.value) continue;
+      week.mode = input.preferredRunsPerWeek;
+      data.value.sessions = setWeekMode(data.value.sessions, week.id, input.preferredRunsPerWeek);
+    }
+    data.value.onboarded = true;
+  }
+
+  function setMode(weekId: string, mode: 2 | 3): void {
+    const week = data.value.weeks.find((item) => item.id === weekId);
+    const before = data.value.sessions.filter((session) => session.weekId === weekId).map((session) => clonePlain(session));
+    if (week) week.mode = mode;
+    data.value.sessions = setWeekMode(data.value.sessions, weekId, mode);
+    remember(`Set ${weekId} to ${mode} runs`, 'You chose the week frequency.', before);
+  }
+
+  function moveSession(sessionId: string, date: LocalDate): void {
+    const current = data.value.sessions.find((session) => session.id === sessionId);
+    if (!current || current.status === 'completed' || current.status === 'partial') return;
+    const before = clonePlain(current);
+    const weekId = weekStartMonday(date);
+    current.date = date;
+    current.weekId = weekId;
+    current.status = date === current.originalDate ? 'planned' : 'rescheduled';
+    current.planVersion += 1;
+    if (current.skipReason === 'frequency' || current.skipReason === 'user') delete current.skipReason;
+    remember(`Moved ${before.date} to ${date}`, 'You moved the session.', [before]);
+  }
+
+  function skipSession(sessionId: string): void {
+    const current = data.value.sessions.find((session) => session.id === sessionId);
+    if (!current || current.status === 'completed' || current.status === 'partial') return;
+    const before = clonePlain(current);
+    current.status = 'skipped';
+    current.skipReason = 'user';
+    current.planVersion += 1;
+    remember(`Skipped ${before.date}`, 'You skipped the session. Its distance is not added to another day.', [before]);
+  }
+
+  function updateNotes(sessionId: string, notes: string): void {
+    const current = data.value.sessions.find((session) => session.id === sessionId);
+    if (!current) return;
+    current.notes = notes;
+  }
+
+  function saveLog(entry: RunLog, sessionStatus?: 'completed' | 'partial'): void {
+    const index = data.value.logs.findIndex((log) => log.id === entry.id);
+    if (index >= 0) data.value.logs[index] = entry;
+    else data.value.logs.push(entry);
+    if (entry.sessionId && sessionStatus) {
+      const session = data.value.sessions.find((item) => item.id === entry.sessionId);
+      if (session) session.status = sessionStatus;
+    }
+  }
+
+  function deleteLog(logId: string): void {
+    data.value.logs = data.value.logs.filter((log) => log.id !== logId);
+  }
+
+  function apply(item: Proposal): void {
+    const beforeRace = clonePlain(data.value.race);
+    if (item.goalReview?.suggestedGoalSeconds != null && item.changes.length === 0) {
+      data.value.race.primaryGoalSeconds = item.goalReview.suggestedGoalSeconds;
+    }
+    const result = applyProposal(data.value.sessions, item, new Date().toISOString());
+    data.value.sessions = result.sessions;
+    if (item.goalReview?.suggestedGoalSeconds != null && item.changes.length === 0) {
+      result.change.raceSnapshot = beforeRace;
+    }
+    data.value.changes.unshift(result.change);
+    if (!data.value.dismissedProposalIds.includes(item.id)) data.value.dismissedProposalIds.push(item.id);
+  }
+
+  function dismiss(proposalId: string): void {
+    if (!data.value.dismissedProposalIds.includes(proposalId)) data.value.dismissedProposalIds.push(proposalId);
+  }
+
+  function undo(changeId: string): void {
+    const change = data.value.changes.find((item) => item.id === changeId);
+    if (!change || change.undone) return;
+    data.value.sessions = undoChange(data.value.sessions, change, today.value, data.value.logs);
+    if (change.raceSnapshot) data.value.race = clonePlain(change.raceSnapshot);
+    change.undone = true;
+    if (change.proposalId) {
+      data.value.dismissedProposalIds = data.value.dismissedProposalIds.filter((id) => id !== change.proposalId);
+    }
+  }
+
+  function addOverride(override: AvailabilityOverride): void {
+    data.value.overrides.push(override);
+  }
+
+  function removeOverride(id: string): void {
+    data.value.overrides = data.value.overrides.filter((item) => item.id !== id);
+  }
+
+  function addCross(entry: CrossTrainingLog): void {
+    data.value.crossTraining.push(entry);
+  }
+
+  function removeCross(id: string): void {
+    data.value.crossTraining = data.value.crossTraining.filter((item) => item.id !== id);
+  }
+
+  function addCheckIn(entry: RecoveryCheckIn): void {
+    data.value.checkIns.push(entry);
+  }
+
+  function addCommitment(entry: Commitment): void {
+    data.value.commitments.push(entry);
+  }
+
+  function removeCommitment(id: string): void {
+    data.value.commitments = data.value.commitments.filter((item) => item.id !== id);
+  }
+
+  function addResult(entry: RaceResult): void {
+    data.value.raceResults.push(entry);
+  }
+
+  function removeResult(id: string): void {
+    data.value.raceResults = data.value.raceResults.filter((item) => item.id !== id);
+  }
+
+  function addFourth(date: LocalDate): string | null {
+    const result = addOptionalEasyRun(data.value, date);
+    if (!result.ok) return result.reason;
+    result.session.id = uid('extra');
+    data.value.sessions.push(result.session);
+    return null;
+  }
+
+  function importBackup(raw: string): string | null {
+    const parsed = parseBackup(raw);
+    if (!parsed.ok) return parsed.error;
+    data.value = parsed.data;
+    corrupt.value = false;
+    allowPersist = true;
+    return null;
+  }
+
+  function resetAll(): void {
+    data.value = createInitialData();
+    corrupt.value = false;
+    persistError.value = null;
+    allowPersist = true;
+    void flush();
+  }
+
+  return {
+    data,
+    hydrated,
+    persistError,
+    corrupt,
+    today,
+    proposals,
+    flags,
+    readiness,
+    hydrate,
+    flush,
+    completeOnboarding,
+    setMode,
+    moveSession,
+    skipSession,
+    updateNotes,
+    saveLog,
+    deleteLog,
+    apply,
+    dismiss,
+    undo,
+    addOverride,
+    removeOverride,
+    addCross,
+    removeCross,
+    addCheckIn,
+    addCommitment,
+    removeCommitment,
+    addResult,
+    removeResult,
+    addFourth,
+    importBackup,
+    resetAll,
+  };
+});

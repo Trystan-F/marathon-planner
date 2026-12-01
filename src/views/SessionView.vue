@@ -1,0 +1,159 @@
+<script setup lang="ts">
+import { computed, ref, watch } from 'vue';
+import { RouterLink, useRoute } from 'vue-router';
+import WorkoutPreview from '../components/WorkoutPreview.vue';
+import { isValidDate } from '../domain/dates';
+import { breakfastReminder, estimateFuel, fuelBand, waterReminder } from '../domain/fuel';
+import { formatDuration, formatKm, formatUkDate, weekdayLong } from '../domain/format';
+import { PRIORITY_LABEL, RUN_LABEL, sessionStatusLabel } from '../domain/labels';
+import { moveWarnings } from '../domain/schedule';
+import { workoutToPlainText } from '../domain/workout';
+import { usePlanner } from '../stores/planner';
+
+const route = useRoute();
+const planner = usePlanner();
+const copyState = ref('');
+const moveDate = ref('');
+const warnings = ref<string[]>([]);
+const notes = ref('');
+
+const session = computed(() => planner.data.sessions.find((item) => item.id === route.params.id));
+const logs = computed(() => planner.data.logs.filter((log) => log.sessionId === session.value?.id));
+
+watch(session, (value) => {
+  notes.value = value?.notes ?? '';
+  moveDate.value = value?.date ?? planner.today;
+}, { immediate: true });
+
+const band = computed(() => fuelBand(session.value?.plannedMetres ?? 0));
+const gel = computed({
+  get: () => planner.data.profile.gelCarbGrams ?? '',
+  set: (value: string | number) => {
+    const number = Number(value);
+    planner.data.profile.gelCarbGrams = value === '' || !Number.isFinite(number) ? null : number;
+  },
+});
+const carbTarget = ref<number | null>(null);
+watch(band, (value) => {
+  if (carbTarget.value == null) carbTarget.value = value.suggestedGramsPerHour;
+}, { immediate: true });
+
+const fuel = computed(() => {
+  const current = session.value;
+  if (!current?.plannedMetres) return null;
+  const pace = 330;
+  return estimateFuel({
+    durationSeconds: null,
+    distanceMetres: current.plannedMetres,
+    carbGramsPerHour: carbTarget.value,
+    gelCarbGrams: planner.data.profile.gelCarbGrams,
+    otherCarbGrams: 0,
+    paceSecPerKm: pace,
+  });
+});
+
+function printPage(): void {
+  window.print();
+}
+
+async function copyWorkout(): Promise<void> {
+  if (!session.value) return;
+  const text = workoutToPlainText(session.value);
+  try {
+    await navigator.clipboard.writeText(text);
+    copyState.value = 'Copied. Paste it into Garmin Connect yourself.';
+  } catch {
+    copyState.value = text;
+  }
+}
+
+function previewMove(): void {
+  if (!session.value || !isValidDate(moveDate.value)) return;
+  warnings.value = moveWarnings({
+    session: session.value,
+    newDate: moveDate.value,
+    sessions: planner.data.sessions,
+    commitments: planner.data.commitments,
+    overrides: planner.data.overrides,
+  });
+  if (warnings.value.length === 0) planner.moveSession(session.value.id, moveDate.value);
+}
+
+function confirmMove(): void {
+  if (!session.value || !isValidDate(moveDate.value)) return;
+  planner.moveSession(session.value.id, moveDate.value);
+  warnings.value = [];
+}
+
+function saveNotes(): void {
+  if (!session.value) return;
+  planner.updateNotes(session.value.id, notes.value);
+}
+</script>
+
+<template>
+  <article v-if="session" class="stack">
+    <p class="kicker">{{ weekdayLong(session.date) }} {{ formatUkDate(session.date) }}</p>
+    <div class="session-top">
+      <h1>{{ RUN_LABEL[session.type] }}</h1>
+      <span class="pill" :class="session.priority === 'optional' ? 'pill-optional' : 'pill-core'">{{ PRIORITY_LABEL[session.priority] }}</span>
+    </div>
+    <p>{{ sessionStatusLabel(session.status, session.skipReason) }} · {{ session.plannedMetres != null ? formatKm(session.plannedMetres) + ' km' : 'Distance open' }}</p>
+    <p>{{ session.purpose }}</p>
+    <section class="card">
+      <WorkoutPreview :session="session" />
+    </section>
+    <div class="cluster no-print">
+      <button type="button" class="btn btn-primary" @click="copyWorkout">Copy for Garmin Connect</button>
+      <button type="button" class="btn btn-ghost" @click="printPage">Print</button>
+      <RouterLink class="btn btn-ghost" :to="{ name: 'log-session', params: { sessionId: session.id } }">Log this run</RouterLink>
+    </div>
+    <p class="fine">Copy the steps into Garmin Connect yourself. This app does not send a workout to a watch.</p>
+    <pre v-if="copyState" class="card fine">{{ copyState }}</pre>
+
+    <section v-if="(session.plannedMetres ?? 0) >= 14000 || session.type === 'race'" class="card stack">
+      <h2>Fuel reminder</h2>
+      <p>{{ band.practice }}</p>
+      <label class="field"><span>Carbohydrate target (g/hour)</span><input v-model.number="carbTarget" type="number" min="0" step="1" /></label>
+      <label class="field"><span>Carbohydrate in one gel (g)</span><input v-model="gel" type="number" min="0" step="1" /></label>
+      <template v-if="fuel">
+        <p v-if="!fuel.ok" class="error">{{ fuel.message }}</p>
+        <template v-else>
+          <p>{{ fuel.message }}</p>
+          <p class="fine">{{ fuel.roundingNote }}</p>
+          <p v-if="fuel.gels != null">About {{ fuel.gels }} gel{{ fuel.gels === 1 ? '' : 's' }}<template v-if="fuel.durationIsEstimate">, using an estimated duration of {{ formatDuration(fuel.durationSeconds ?? 0) }}</template>.</p>
+          <p class="fine">{{ waterReminder() }}</p>
+        </template>
+      </template>
+      <p v-if="session.type === 'race'" class="fine">{{ breakfastReminder(planner.data.profile.breakfastNotes, planner.data.race.date) }}</p>
+    </section>
+
+    <section class="card stack no-print">
+      <h2>Change this session</h2>
+      <label class="field"><span>Move to</span><input v-model="moveDate" type="date" /></label>
+      <div class="cluster">
+        <button type="button" class="btn btn-ghost" @click="previewMove">Check and move</button>
+        <button type="button" class="btn btn-ghost" :disabled="session.status === 'completed'" @click="planner.skipSession(session.id)">Skip</button>
+      </div>
+      <ul v-if="warnings.length">
+        <li v-for="warning in warnings" :key="warning">{{ warning }}</li>
+      </ul>
+      <button v-if="warnings.length" type="button" class="btn btn-primary" @click="confirmMove">Move anyway</button>
+      <label class="field"><span>Notes</span><textarea v-model="notes" @change="saveNotes" /></label>
+    </section>
+
+    <section v-if="logs.length" class="card stack">
+      <h2>Logged</h2>
+      <article v-for="log in logs" :key="log.id">
+        <p>{{ formatKm(log.actualMetres) }} km in {{ formatDuration(log.elapsedSeconds) }}<template v-if="log.rpe != null"> · RPE {{ log.rpe }}</template></p>
+        <p v-if="log.notes" class="fine">{{ log.notes }}</p>
+        <RouterLink :to="{ name: 'log-edit', params: { logId: log.id } }">Edit log</RouterLink>
+      </article>
+    </section>
+  </article>
+  <section v-else class="card">
+    <h1>Session not found</h1>
+    <p>That session is not in the plan on this device.</p>
+    <RouterLink class="btn btn-primary" :to="{ name: 'calendar' }">Back to the plan</RouterLink>
+  </section>
+</template>
