@@ -2,10 +2,9 @@
 import { computed, reactive, ref } from 'vue';
 import { RouterLink } from 'vue-router';
 import ProposalCard from '../components/ProposalCard.vue';
-import WorkoutPreview from '../components/WorkoutPreview.vue';
 import { daysBetween } from '../domain/dates';
 import { countdownLabel, formatDuration, formatKm, formatPace, formatUkDate, weekdayShort } from '../domain/format';
-import { NOT_A_DEVICE, PHASE_LABEL, PRIORITY_LABEL, RUN_LABEL, SYMPTOM_LABEL, sessionStatusLabel } from '../domain/labels';
+import { PHASE_LABEL, RUN_LABEL, SYMPTOM_LABEL, sessionStatusLabel } from '../domain/labels';
 import { paceSecondsPerKm } from '../domain/pace';
 import { activeWeekStart, modeChangeSummary, nextSession, summariseWeek, weekTarget } from '../domain/schedule';
 import { uid } from '../domain/ids';
@@ -104,7 +103,6 @@ function saveCheckIn(): void {
       <p class="kicker">{{ planner.data.race.name }}</p>
       <p class="stat">{{ days >= 0 ? days : 0 }}</p>
       <p>{{ countdownLabel(days) }} · {{ formatUkDate(planner.data.race.date) }}</p>
-      <p class="fine">{{ NOT_A_DEVICE }}</p>
     </section>
 
     <section class="grid-3">
@@ -121,8 +119,7 @@ function saveCheckIn(): void {
     </section>
 
     <section v-else-if="planner.data.profile.guidance !== 'cleared'" class="banner banner-warn">
-      <strong>Guidance is {{ planner.data.profile.guidance }}.</strong>
-      <p>Hard sessions and mileage jumps stay suggestions until you record a clearance in settings. You can still log what you ran.</p>
+      <p>Guidance is {{ planner.data.profile.guidance }}. Hard sessions stay suggestions until you record a clearance.</p>
     </section>
 
     <ProposalCard
@@ -133,18 +130,22 @@ function saveCheckIn(): void {
       @dismiss="planner.dismiss(proposal.id)"
     />
 
-    <section v-if="upcoming" class="card stack">
-      <p class="kicker">Next session</p>
-      <div class="session-top">
-        <h1>{{ weekdayShort(upcoming.date) }} {{ formatUkDate(upcoming.date) }}</h1>
-        <span class="pill" :class="upcoming.priority === 'optional' ? 'pill-optional' : 'pill-core'">{{ PRIORITY_LABEL[upcoming.priority] }}</span>
-      </div>
-      <p><strong>{{ RUN_LABEL[upcoming.type] }}</strong> · {{ upcoming.plannedMetres != null ? formatKm(upcoming.plannedMetres) + ' km' : 'Distance open' }}</p>
-      <p>{{ upcoming.purpose }}</p>
-      <WorkoutPreview :session="upcoming" />
-      <div class="cluster">
-        <RouterLink class="btn btn-primary" :to="{ name: 'session', params: { id: upcoming.id } }">Open session</RouterLink>
-        <RouterLink class="btn btn-ghost" :to="{ name: 'log-session', params: { sessionId: upcoming.id } }">Log it</RouterLink>
+    <section v-if="upcoming" class="card">
+      <p class="kicker">Next</p>
+      <div class="run-row">
+        <label class="tick">
+          <input
+            type="checkbox"
+            :checked="upcoming.status === 'completed' || upcoming.status === 'partial'"
+            :aria-label="`Mark ${RUN_LABEL[upcoming.type]} done`"
+            @change="planner.setDone(upcoming.id, ($event.target as HTMLInputElement).checked)"
+          />
+        </label>
+        <RouterLink :to="{ name: 'session', params: { id: upcoming.id } }">
+          <strong>{{ weekdayShort(upcoming.date) }} · {{ RUN_LABEL[upcoming.type] }}</strong>
+          <small v-if="upcoming.priority === 'optional'"> · optional</small>
+        </RouterLink>
+        <span class="metric">{{ upcoming.plannedMetres != null ? formatKm(upcoming.plannedMetres) + ' km' : '—' }}</span>
       </div>
     </section>
     <section v-else class="card">
@@ -158,25 +159,32 @@ function saveCheckIn(): void {
         <h2>Week of {{ formatUkDate(activeWeek.weekStart) }}</h2>
         <span class="pill pill-phase">{{ PHASE_LABEL[activeWeek.phase] }}</span>
       </div>
-      <p class="stat-sm">{{ summary.completedRunCount }}/{{ summary.targetRuns }}</p>
-      <p class="fine">Runs logged against this week’s target. Minimum {{ summary.minimumRuns }}. Optional runs that you skip are not failures.</p>
-      <p>{{ formatKm(summary.actualRunningMetres) }} km logged · {{ formatKm(summary.plannedMetres) }} km planned</p>
+      <div class="slim" aria-hidden="true">
+        <span :style="{ width: `${Math.min(100, (summary.actualRunningMetres / Math.max(summary.plannedMetres, 1)) * 100)}%` }" />
+      </div>
+      <p class="fine">{{ formatKm(summary.actualRunningMetres) }} / {{ formatKm(summary.plannedMetres) }} km · {{ summary.completedRunCount }}/{{ summary.targetRuns }}</p>
       <div class="segment" role="group" aria-label="Runs this week">
         <button type="button" :aria-pressed="activeWeek.mode === 2" @click="planner.setMode(activeWeek.id, 2)">2 runs</button>
         <button type="button" :aria-pressed="activeWeek.mode === 3" @click="planner.setMode(activeWeek.id, 3)">3 runs</button>
       </div>
-      <div>
-        <p class="fine">Switching to {{ otherMode }} runs would:</p>
-        <ul>
-          <li v-for="line in preview" :key="line">{{ line }}</li>
-        </ul>
+      <p v-if="preview.length" class="fine">{{ otherMode }} runs: {{ preview[0] }}</p>
+      <div v-for="item in planner.data.sessions.filter((session) => session.weekId === activeWeek?.id)" :key="item.id" class="run-row">
+        <label class="tick">
+          <input
+            type="checkbox"
+            :checked="item.status === 'completed' || item.status === 'partial'"
+            :disabled="item.status === 'cancelled'"
+            :aria-label="`Mark ${RUN_LABEL[item.type]} done`"
+            @change="planner.setDone(item.id, ($event.target as HTMLInputElement).checked)"
+          />
+        </label>
+        <RouterLink :to="{ name: 'session', params: { id: item.id } }">
+          <strong>{{ weekdayShort(item.date) }} {{ RUN_LABEL[item.type] }}</strong>
+          <small v-if="item.priority === 'optional'"> · optional</small>
+          <small v-else-if="item.status === 'skipped'"> · {{ sessionStatusLabel(item.status, item.skipReason) }}</small>
+        </RouterLink>
+        <span class="metric">{{ item.plannedMetres != null ? formatKm(item.plannedMetres) + ' km' : '—' }}</span>
       </div>
-      <ul class="fine">
-        <li v-for="item in planner.data.sessions.filter((session) => session.weekId === activeWeek?.id)" :key="item.id">
-          {{ weekdayShort(item.date) }} {{ RUN_LABEL[item.type] }} · {{ sessionStatusLabel(item.status, item.skipReason) }}
-          <template v-if="item.priority === 'optional'"> · optional</template>
-        </li>
-      </ul>
     </section>
 
     <section class="card stack">

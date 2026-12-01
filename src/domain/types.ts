@@ -113,6 +113,8 @@ export type RunLog = {
   reps?: { metres: number; seconds: number; recoverySeconds?: number; notes?: string }[];
   fuel?: { carbGrams?: number; fluidMl?: number; tolerance?: string };
   terrainNotes?: string;
+  /** True when the log was created by ticking the session done, using planned distance and time. */
+  autoCompleted?: boolean;
 };
 
 export type PacePresetName = 'recovery' | 'easy' | 'steady' | 'marathon' | 'threshold' | 'intervals';

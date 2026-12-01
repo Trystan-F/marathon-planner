@@ -11,6 +11,7 @@ import type { LocalDate, PlannedSession } from '../domain/types';
 
 const planner = usePlanner();
 const mode = ref<'week' | 'block'>('week');
+const sheet = ref<'closed' | 'block' | 'cross'>('closed');
 const cursor = ref(activeWeekStart(planner.today, planner.data.weeks));
 const dragging = ref<string | null>(null);
 const pending = ref<{ session: PlannedSession; date: LocalDate; warnings: string[] } | null>(null);
@@ -123,6 +124,14 @@ function addCross(): void {
   });
 }
 
+function done(session: PlannedSession): boolean {
+  return session.status === 'completed' || session.status === 'partial';
+}
+
+function toggleDone(session: PlannedSession, checked: boolean): void {
+  planner.setDone(session.id, checked);
+}
+
 function addEasy(date: LocalDate): void {
   fourthMessage.value = planner.addFourth(date) ?? 'Added an optional easy run. It is not expected.';
 }
@@ -139,10 +148,12 @@ const maxPlanned = computed(() => Math.max(1, ...blockWeeks.value.map((item) => 
 
 <template>
   <div class="stack">
-    <header>
-      <p class="kicker">Calendar</p>
-      <h1>The block</h1>
-      <p class="lede">Core sessions are solid. Optional runs are dashed. Skipped optional runs are not marked as failures.</p>
+    <header class="session-top">
+      <div>
+        <p class="kicker">Plan</p>
+        <h1>{{ mode === 'week' ? 'This week' : 'Full block' }}</h1>
+      </div>
+      <button type="button" class="btn btn-primary" @click="sheet = 'block'">Add</button>
     </header>
     <div class="segment" role="group" aria-label="Calendar range">
       <button type="button" :aria-pressed="mode === 'week'" @click="mode = 'week'">This week</button>
@@ -155,43 +166,52 @@ const maxPlanned = computed(() => Math.max(1, ...blockWeeks.value.map((item) => 
         <button type="button" class="btn btn-ghost" @click="cursor = activeWeekStart(planner.today, planner.data.weeks)">This week</button>
         <button type="button" class="btn btn-ghost" @click="shift(1)">Next</button>
       </div>
-      <section class="card">
+      <section class="card stack">
         <div class="session-top">
-          <h2>Week of {{ formatUkDate(cursor) }}</h2>
+          <strong>Week of {{ formatUkDate(cursor) }}</strong>
           <span v-if="week" class="pill pill-phase">{{ PHASE_LABEL[week.phase] }}</span>
         </div>
-        <p>{{ formatKm(summary.actualRunningMetres) }} km run · {{ formatKm(summary.plannedMetres) }} km planned · {{ formatKm(summary.crossTrainingMetres) }} km cross-training</p>
-        <p v-if="week?.notes" class="fine">{{ week.notes }}</p>
+        <div class="slim" role="img" :aria-label="`${formatKm(summary.actualRunningMetres)} of ${formatKm(summary.plannedMetres)} km`">
+          <span :style="{ width: `${Math.min(100, (summary.actualRunningMetres / Math.max(summary.plannedMetres, 1)) * 100)}%` }" />
+        </div>
+        <p class="fine">{{ formatKm(summary.actualRunningMetres) }} / {{ formatKm(summary.plannedMetres) }} km · {{ summary.completedRunCount }}/{{ summary.targetRuns }} runs</p>
       </section>
-      <div class="day-list">
+      <div class="week-sheet" :class="{ 'drop-target': dragging }">
         <section
           v-for="date in days"
           :key="date"
-          class="day"
-          :class="{ 'drop-target': dragging }"
+          class="day-block"
           @dragover.prevent
           @drop.prevent="onDrop(date)"
         >
-          <header>
-            <h3>{{ weekdayShort(date) }} {{ formatUkDate(date) }}</h3>
-            <span v-if="date === planner.today" class="pill">Today</span>
-          </header>
-          <p v-for="item in commitmentsFor(date)" :key="item.id" class="fine">{{ item.label }} · {{ item.intensity }}</p>
-          <article
+          <div class="day-label">
+            <strong>{{ weekdayShort(date) }} {{ formatUkDate(date) }}</strong>
+            <span v-if="date === planner.today" class="fine">Today</span>
+          </div>
+          <p v-for="item in commitmentsFor(date)" :key="item.id" class="commit-line">{{ item.label }}</p>
+          <div
             v-for="session in sessionsFor(date)"
             :key="session.id"
-            class="card session"
-            :class="{ optional: session.priority === 'optional' }"
+            class="run-row"
             draggable="true"
             @dragstart="onDragStart($event, session.id)"
           >
-            <div class="session-top">
-              <RouterLink :to="{ name: 'session', params: { id: session.id } }"><strong>{{ RUN_LABEL[session.type] }}</strong></RouterLink>
-              <span class="pill" :class="session.priority === 'optional' ? 'pill-optional' : 'pill-core'">{{ sessionStatusLabel(session.status, session.skipReason) }}</span>
-            </div>
-            <p class="fine">{{ session.plannedMetres != null ? formatKm(session.plannedMetres) + ' km' : 'Open distance' }} · {{ session.priority }}</p>
-          </article>
-          <button v-if="planner.data.profile.allowFourthRun" type="button" class="btn btn-ghost" @click="addEasy(date)">Add optional easy run</button>
+            <label class="tick">
+              <input
+                type="checkbox"
+                :checked="done(session)"
+                :disabled="session.status === 'cancelled'"
+                :aria-label="`Mark ${RUN_LABEL[session.type]} on ${formatUkDate(session.date)} done`"
+                @change="toggleDone(session, ($event.target as HTMLInputElement).checked)"
+              />
+            </label>
+            <RouterLink :to="{ name: 'session', params: { id: session.id } }">
+              <strong>{{ RUN_LABEL[session.type] }}</strong>
+              <small v-if="session.priority === 'optional'"> · optional</small>
+              <small v-else-if="session.status === 'skipped'"> · {{ sessionStatusLabel(session.status, session.skipReason) }}</small>
+            </RouterLink>
+            <span class="metric">{{ session.plannedMetres != null ? formatKm(session.plannedMetres) + ' km' : '—' }}</span>
+          </div>
         </section>
       </div>
       <p v-if="fourthMessage" class="fine" role="status">{{ fourthMessage }}</p>
@@ -214,65 +234,70 @@ const maxPlanned = computed(() => Math.max(1, ...blockWeeks.value.map((item) => 
       </article>
     </template>
 
-    <section class="card stack">
-      <h2>Mark a holiday, trip or ski block</h2>
-      <p class="fine">Dates are yours to enter. The planner will not invent them, and it will not schedule catch-up runs afterwards.</p>
-      <div class="grid-2">
-        <label class="field"><span>Start</span><input v-model="blockForm.start" type="date" /></label>
-        <label class="field"><span>End</span><input v-model="blockForm.end" type="date" /></label>
+    <div v-if="sheet !== 'closed'" class="modal-back" @click.self="sheet = 'closed'">
+      <div class="modal" role="dialog" aria-modal="true" aria-labelledby="add-title">
+        <div class="segment" role="group" aria-label="What to add">
+          <button type="button" :aria-pressed="sheet === 'block'" @click="sheet = 'block'">Time off</button>
+          <button type="button" :aria-pressed="sheet === 'cross'" @click="sheet = 'cross'">Cross-training</button>
+        </div>
+        <template v-if="sheet === 'block'">
+          <h2 id="add-title">Holiday, travel or ski</h2>
+          <div class="grid-2">
+            <label class="field"><span>Start</span><input v-model="blockForm.start" type="date" /></label>
+            <label class="field"><span>End</span><input v-model="blockForm.end" type="date" /></label>
+          </div>
+          <label class="field">
+            <span>Kind</span>
+            <select v-model="blockForm.kind">
+              <option value="holiday">Holiday</option>
+              <option value="travel">Travel</option>
+              <option value="ski">Ski</option>
+              <option value="unavailable">Unavailable</option>
+            </select>
+          </label>
+          <label class="field"><span>Notes</span><input v-model="blockForm.notes" /></label>
+          <button type="button" class="btn btn-primary" @click="addBlock">Save block</button>
+          <p v-if="blockError" class="error" role="alert">{{ blockError }}</p>
+          <p v-for="item in planner.data.overrides" :key="item.id" class="fine">
+            {{ item.kind }} {{ formatUkDate(item.start) }}–{{ formatUkDate(item.end) }}
+            <button type="button" class="btn btn-ghost" @click="planner.removeOverride(item.id)">Remove</button>
+          </p>
+        </template>
+        <template v-else>
+          <h2 id="add-title">Cross-training</h2>
+          <p class="fine">Not counted as running.</p>
+          <div class="grid-2">
+            <label class="field"><span>Date</span><input v-model="crossForm.date" type="date" /></label>
+            <label class="field"><span>Minutes</span><input v-model="crossForm.duration" inputmode="numeric" /></label>
+          </div>
+          <label class="field">
+            <span>Kind</span>
+            <select v-model="crossForm.kind">
+              <option value="tennis">Tennis</option>
+              <option value="padel">Padel</option>
+              <option value="gym">Gym</option>
+              <option value="hike">Hike</option>
+              <option value="ski">Ski</option>
+              <option value="other">Other</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>Intensity</span>
+            <select v-model="crossForm.intensity">
+              <option value="easy">Easy</option>
+              <option value="moderate">Moderate</option>
+              <option value="hard">Hard</option>
+            </select>
+          </label>
+          <label class="field"><span>Distance km, optional</span><input v-model="crossForm.distance" inputmode="decimal" /></label>
+          <button type="button" class="btn btn-primary" @click="addCross">Save</button>
+          <p v-if="crossError" class="error" role="alert">{{ crossError }}</p>
+        </template>
+        <button v-if="planner.data.profile.allowFourthRun" type="button" class="btn btn-ghost" @click="addEasy(planner.today)">Add easy run today</button>
+        <p v-if="fourthMessage" class="fine">{{ fourthMessage }}</p>
+        <button type="button" class="btn btn-ghost" @click="sheet = 'closed'">Close</button>
       </div>
-      <label class="field">
-        <span>Kind</span>
-        <select v-model="blockForm.kind">
-          <option value="holiday">Holiday</option>
-          <option value="travel">Travel</option>
-          <option value="ski">Ski</option>
-          <option value="unavailable">Unavailable</option>
-        </select>
-      </label>
-      <label class="field"><span>Notes</span><input v-model="blockForm.notes" /></label>
-      <button type="button" class="btn btn-primary" @click="addBlock">Add block</button>
-      <p v-if="blockError" class="error" role="alert">{{ blockError }}</p>
-      <ul>
-        <li v-for="item in planner.data.overrides" :key="item.id">
-          {{ item.kind }} {{ formatUkDate(item.start) }}–{{ formatUkDate(item.end) }}
-          <button type="button" class="btn btn-ghost" @click="planner.removeOverride(item.id)">Remove</button>
-        </li>
-      </ul>
-    </section>
-
-    <section class="card stack">
-      <h2>Log cross-training</h2>
-      <p class="fine">Hiking and skiing distance stays out of running mileage.</p>
-      <div class="grid-2">
-        <label class="field"><span>Date</span><input v-model="crossForm.date" type="date" /></label>
-        <label class="field"><span>Minutes</span><input v-model="crossForm.duration" inputmode="numeric" /></label>
-        <label class="field">
-          <span>Kind</span>
-          <select v-model="crossForm.kind">
-            <option value="tennis">Tennis</option>
-            <option value="padel">Padel</option>
-            <option value="gym">Gym</option>
-            <option value="hike">Hike</option>
-            <option value="ski">Ski</option>
-            <option value="other">Other</option>
-          </select>
-        </label>
-        <label class="field">
-          <span>Intensity</span>
-          <select v-model="crossForm.intensity">
-            <option value="easy">Easy</option>
-            <option value="moderate">Moderate</option>
-            <option value="hard">Hard</option>
-          </select>
-        </label>
-      </div>
-      <label class="check"><input v-model="crossForm.lowerBody" type="checkbox" /><span>Lower body was involved</span></label>
-      <label class="field"><span>Distance (km, optional, not running)</span><input v-model="crossForm.distance" inputmode="decimal" /></label>
-      <label class="field"><span>Notes</span><input v-model="crossForm.notes" /></label>
-      <button type="button" class="btn btn-ghost" @click="addCross">Save cross-training</button>
-      <p v-if="crossError" class="error" role="alert">{{ crossError }}</p>
-    </section>
+    </div>
 
     <div v-if="pending" class="modal-back" @click.self="pending = null">
       <div class="modal" role="dialog" aria-modal="true" aria-labelledby="move-title">

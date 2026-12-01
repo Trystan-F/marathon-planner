@@ -17,7 +17,7 @@ const width = computed(() => Math.max(props.weeks.length, 1) * 28);
         :y="100 - (week.planned / max) * 96"
         width="8"
         :height="Math.max((week.planned / max) * 96, 0)"
-        fill="#c8bfb0"
+        fill="#3d6cb5"
         rx="2"
       />
       <rect
@@ -25,7 +25,7 @@ const width = computed(() => Math.max(props.weeks.length, 1) * 28);
         :y="100 - (week.actual / max) * 96"
         width="8"
         :height="Math.max((week.actual / max) * 96, 0)"
-        fill="#1b5e40"
+        fill="#7cb3ff"
         rx="2"
       />
     </g>

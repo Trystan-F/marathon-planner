@@ -1,14 +1,15 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
 import { RouterLink, useRoute } from 'vue-router';
-import WorkoutPreview from '../components/WorkoutPreview.vue';
 import { isValidDate } from '../domain/dates';
+import { estimatedSessionSeconds } from '../domain/completion';
 import { breakfastReminder, estimateFuel, fuelBand, waterReminder } from '../domain/fuel';
-import { formatDuration, formatKm, formatUkDate, weekdayLong } from '../domain/format';
-import { PRIORITY_LABEL, RUN_LABEL, sessionStatusLabel } from '../domain/labels';
+import { formatDuration, formatKm, formatPace, formatUkDate, weekdayLong } from '../domain/format';
+import { RUN_LABEL, sessionStatusLabel } from '../domain/labels';
 import { moveWarnings } from '../domain/schedule';
-import { workoutToPlainText } from '../domain/workout';
+import { describeStep, workoutToPlainText } from '../domain/workout';
 import { usePlanner } from '../stores/planner';
+import type { WorkoutStep } from '../domain/types';
 
 const route = useRoute();
 const planner = usePlanner();
@@ -19,6 +20,19 @@ const notes = ref('');
 
 const session = computed(() => planner.data.sessions.find((item) => item.id === route.params.id));
 const logs = computed(() => planner.data.logs.filter((log) => log.sessionId === session.value?.id));
+const done = computed(() => session.value?.status === 'completed' || session.value?.status === 'partial');
+const detailLogId = computed(() => logs.value[0]?.id);
+const paceLabel = computed(() => {
+  const current = session.value;
+  if (!current) return '—';
+  for (const block of current.steps) {
+    const steps = block.kind === 'repeat' ? block.steps : [block];
+    const paced = steps.find((step) => step.kind === 'work' && step.pace) ?? steps.find((step) => step.pace);
+    if (paced?.pace) return `${formatPace(paced.pace.fastSecPerKm)}–${formatPace(paced.pace.slowSecPerKm)}/km`;
+  }
+  return '—';
+});
+const durationLabel = computed(() => (session.value ? formatDuration(estimatedSessionSeconds(session.value)) : '—'));
 
 watch(session, (value) => {
   notes.value = value?.notes ?? '';
@@ -51,6 +65,10 @@ const fuel = computed(() => {
     paceSecPerKm: pace,
   });
 });
+
+function stepLine(step: WorkoutStep): string {
+  return describeStep({ ...step, notes: undefined });
+}
 
 function printPage(): void {
   window.print();
@@ -96,19 +114,43 @@ function saveNotes(): void {
     <p class="kicker">{{ weekdayLong(session.date) }} {{ formatUkDate(session.date) }}</p>
     <div class="session-top">
       <h1>{{ RUN_LABEL[session.type] }}</h1>
-      <span class="pill" :class="session.priority === 'optional' ? 'pill-optional' : 'pill-core'">{{ PRIORITY_LABEL[session.priority] }}</span>
+      <span class="pill" :class="session.priority === 'optional' ? 'pill-optional' : 'pill-core'">{{ session.priority === 'optional' ? 'Optional' : 'Core' }}</span>
     </div>
-    <p>{{ sessionStatusLabel(session.status, session.skipReason) }} · {{ session.plannedMetres != null ? formatKm(session.plannedMetres) + ' km' : 'Distance open' }}</p>
-    <p>{{ session.purpose }}</p>
-    <section class="card">
-      <WorkoutPreview :session="session" />
+    <section class="card facts">
+      <div><span>Distance</span><strong>{{ session.plannedMetres != null ? formatKm(session.plannedMetres) + ' km' : '—' }}</strong></div>
+      <div><span>Pace</span><strong>{{ paceLabel }}</strong></div>
+      <div><span>Time</span><strong>{{ durationLabel }}</strong></div>
+      <div><span>Status</span><strong>{{ sessionStatusLabel(session.status, session.skipReason) }}</strong></div>
     </section>
-    <div class="cluster no-print">
-      <button type="button" class="btn btn-primary" @click="copyWorkout">Copy for Garmin Connect</button>
-      <button type="button" class="btn btn-ghost" @click="printPage">Print</button>
-      <RouterLink class="btn btn-ghost" :to="{ name: 'log-session', params: { sessionId: session.id } }">Log this run</RouterLink>
+    <section class="card">
+      <div v-for="block in session.steps" :key="block.id" class="step-group">
+        <template v-if="block.kind === 'repeat'">
+          <h3>Main set · {{ block.count }} ×</h3>
+          <p v-for="step in block.steps" :key="step.id">{{ stepLine(step) }}<template v-if="block.omitFinalRecovery && step.kind === 'recovery'"> · between reps</template></p>
+        </template>
+        <template v-else>
+          <h3>{{ block.kind === 'warm-up' ? 'Warm-up' : block.kind === 'cool-down' ? 'Cool-down' : 'Main set' }}</h3>
+          <p>{{ stepLine(block) }}</p>
+        </template>
+      </div>
+    </section>
+    <section class="card">
+      <h2>Why this session</h2>
+      <p>{{ session.purpose }}</p>
+    </section>
+    <div class="cluster actions no-print">
+      <button type="button" class="btn btn-primary" @click="planner.setDone(session.id, !done)">{{ done ? 'Mark not done' : 'Mark done' }}</button>
+      <!-- send-to-garmin: keep this cluster so a send action can sit between Mark done and More -->
+      <details class="menu">
+        <summary class="btn btn-ghost">More</summary>
+        <div class="menu-panel">
+          <button type="button" @click="copyWorkout">Copy steps</button>
+          <button type="button" @click="printPage">Print</button>
+          <RouterLink v-if="detailLogId" :to="{ name: 'log-edit', params: { logId: detailLogId } }">Add details</RouterLink>
+          <RouterLink v-else :to="{ name: 'log-session', params: { sessionId: session.id } }">Add details</RouterLink>
+        </div>
+      </details>
     </div>
-    <p class="fine">Copy the steps into Garmin Connect yourself. This app does not send a workout to a watch.</p>
     <pre v-if="copyState" class="card fine">{{ copyState }}</pre>
 
     <section v-if="(session.plannedMetres ?? 0) >= 14000 || session.type === 'race'" class="card stack">
