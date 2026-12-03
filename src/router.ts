@@ -5,6 +5,7 @@ import DashboardView from './views/DashboardView.vue';
 import LogView from './views/LogView.vue';
 import OnboardingView from './views/OnboardingView.vue';
 import ProgressView from './views/ProgressView.vue';
+import ReviewView from './views/ReviewView.vue';
 import SessionView from './views/SessionView.vue';
 import TreadmillView from './views/TreadmillView.vue';
 import SettingsView from './views/SettingsView.vue';
@@ -21,6 +22,7 @@ export const router = createRouter({
     { path: '/log/session/:sessionId', name: 'log-session', component: LogView },
     { path: '/log/edit/:logId', name: 'log-edit', component: LogView },
     { path: '/progress', name: 'progress', component: ProgressView },
+    { path: '/review', name: 'review', component: ReviewView },
     { path: '/stats', name: 'stats', component: () => import('./views/StatsView.vue') },
     { path: '/activity/:id', name: 'activity', component: () => import('./views/ActivityView.vue') },
     { path: '/settings', name: 'settings', component: SettingsView },

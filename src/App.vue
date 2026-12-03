@@ -21,6 +21,7 @@ watch(
       'log-session': 'Log a run',
       'log-edit': 'Edit log',
       progress: 'Progress',
+      review: 'Weekly review',
       stats: 'Stats',
       activity: 'Activity',
       settings: 'Settings',
