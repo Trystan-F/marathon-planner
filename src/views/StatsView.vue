@@ -153,57 +153,57 @@ async function onFiles(event: Event): Promise<void> {
 
     <section id="week" class="card stack">
       <h2>Weekly distance</h2>
-      <TrendChart v-if="filled(weekly)" :labels="weekly.map((point) => point.label)" :series="[{ label: 'Plan', values: weekly.map((point) => point.values[0] ?? null), kind: 'bar' }, { label: 'Run', values: weekly.map((point) => point.values[1] ?? null), kind: 'bar' }]" unit="km" />
+      <TrendChart v-if="filled(weekly)" :labels="weekly.map((point) => point.label)" :series="[{ label: 'Plan', values: weekly.map((point) => point.values[0] ?? null), kind: 'bar', colour: '#ffb020' }, { label: 'Run', values: weekly.map((point) => point.values[1] ?? null), kind: 'bar', colour: '#4db2ff' }]" unit="km" />
       <p v-else class="fine">No running in this range yet.</p>
     </section>
 
     <section class="card stack">
       <h2>Long runs</h2>
-      <TrendChart v-if="longs.length" :labels="longs.map((sample) => formatUkShort(sample.date))" :series="[{ label: 'Distance', values: longs.map((sample) => Math.round(sample.metres / 100) / 10) }]" unit="km" />
+      <TrendChart v-if="longs.length" :labels="longs.map((sample) => formatUkShort(sample.date))" :series="[{ label: 'Distance', values: longs.map((sample) => Math.round(sample.metres / 100) / 10), colour: '#ff9a6b' }]" unit="km" />
       <p v-else class="fine">No run of 12 km or more in this range.</p>
     </section>
 
     <section class="card stack">
       <h2>Easy and tempo pace</h2>
       <p class="fine">Lower on the chart is faster. Tempo is a named quality session, or quicker than your easy pace.</p>
-      <TrendChart v-if="filled(paceChart)" :labels="paceChart.map((point) => point.label)" :series="[{ label: 'Easy', values: paceChart.map((point) => point.values[0] ?? null) }, { label: 'Tempo', values: paceChart.map((point) => point.values[1] ?? null) }]" invert />
+      <TrendChart v-if="filled(paceChart)" :labels="paceChart.map((point) => point.label)" :series="[{ label: 'Easy', values: paceChart.map((point) => point.values[0] ?? null), colour: '#5eead4' }, { label: 'Tempo', values: paceChart.map((point) => point.values[1] ?? null), colour: '#8aa4ff' }]" invert />
       <p v-else class="fine">Pace shows up once a run has distance and time.</p>
     </section>
 
     <section class="card stack">
       <h2>Heart rate</h2>
-      <TrendChart v-if="filled(heart)" :labels="heart.map((point) => point.label)" :series="[{ label: 'Average HR', values: heart.map((point) => point.values[0] ?? null) }]" unit="bpm" />
+      <TrendChart v-if="filled(heart)" :labels="heart.map((point) => point.label)" :series="[{ label: 'Average HR', values: heart.map((point) => point.values[0] ?? null), colour: '#5ee7e0' }]" unit="bpm" />
       <p v-else class="fine">No heart rate in this range.</p>
     </section>
 
     <section class="card stack">
       <h2>Pace at heart rate</h2>
       <p class="fine">Seconds per kilometre for each heartbeat. Lower means quicker at the same heart rate. It is not a fitness test.</p>
-      <TrendChart v-if="filled(efficiency)" :labels="efficiency.map((point) => point.label)" :series="[{ label: 'sec/km per bpm', values: efficiency.map((point) => point.values[0] ?? null) }]" invert />
+      <TrendChart v-if="filled(efficiency)" :labels="efficiency.map((point) => point.label)" :series="[{ label: 'sec/km per bpm', values: efficiency.map((point) => point.values[0] ?? null), colour: '#8aa4ff' }]" invert />
       <p v-else class="fine">Needs both pace and average heart rate.</p>
     </section>
 
     <section id="recovery" class="card stack">
       <h2>HRV, resting HR, recovery</h2>
-      <TrendChart v-if="filled(recovery) || filled(recovery, 1) || filled(recovery, 2)" :labels="recovery.map((point) => point.label)" :series="[{ label: 'HRV', values: recovery.map((point) => point.values[0] ?? null) }, { label: 'Resting HR', values: recovery.map((point) => point.values[1] ?? null) }, { label: 'Recovery %', values: recovery.map((point) => point.values[2] ?? null) }]" />
+      <TrendChart v-if="filled(recovery) || filled(recovery, 1) || filled(recovery, 2)" :labels="recovery.map((point) => point.label)" :series="[{ label: 'HRV', values: recovery.map((point) => point.values[0] ?? null), colour: '#5ee7e0' }, { label: 'Resting HR', values: recovery.map((point) => point.values[1] ?? null), colour: '#7af0ea' }, { label: 'Recovery %', values: recovery.map((point) => point.values[2] ?? null), colour: '#3ddc84' }]" />
       <p v-else class="fine">Import WHOOP physiological_cycles.csv to see these.</p>
     </section>
 
     <section class="card stack">
       <h2>Sleep</h2>
-      <TrendChart v-if="filled(sleep)" :labels="sleep.map((point) => point.label)" :series="[{ label: 'Hours asleep', values: sleep.map((point) => point.values[0] ?? null) }, { label: 'Performance %', values: sleep.map((point) => point.values[1] ?? null) }]" />
+      <TrendChart v-if="filled(sleep)" :labels="sleep.map((point) => point.label)" :series="[{ label: 'Hours asleep', values: sleep.map((point) => point.values[0] ?? null), colour: '#c4a1ff' }, { label: 'Performance %', values: sleep.map((point) => point.values[1] ?? null), colour: '#e4d4ff' }]" />
       <p v-else class="fine">Import sleeps.csv, or a cycles file that includes sleep.</p>
     </section>
 
     <section class="card stack">
       <h2>Strain and recovery</h2>
-      <TrendChart v-if="filled(strain) || filled(strain, 1)" :labels="strain.map((point) => point.label)" :series="[{ label: 'Strain', values: strain.map((point) => point.values[0] ?? null) }, { label: 'Recovery %', values: strain.map((point) => point.values[1] ?? null) }]" />
+      <TrendChart v-if="filled(strain) || filled(strain, 1)" :labels="strain.map((point) => point.label)" :series="[{ label: 'Strain', values: strain.map((point) => point.values[0] ?? null), colour: '#4db2ff' }, { label: 'Recovery %', values: strain.map((point) => point.values[1] ?? null), colour: '#3ddc84' }]" />
       <p v-else class="fine">Day strain and recovery come from the WHOOP cycles file.</p>
     </section>
 
     <section id="load" class="card stack">
       <h2>{{ load.label }}</h2>
-      <TrendChart v-if="filled(load.points)" :labels="load.points.map((point) => point.label)" :series="[{ label: load.label, values: load.points.map((point) => point.values[0] ?? null), kind: 'bar' }]" />
+      <TrendChart v-if="filled(load.points)" :labels="load.points.map((point) => point.label)" :series="[{ label: load.label, values: load.points.map((point) => point.values[0] ?? null), kind: 'bar', colour: '#4db2ff' }]" />
       <p v-else class="fine">Training load, aerobic effect, or workout strain will sum here by week.</p>
     </section>
 

@@ -8,13 +8,24 @@
   --line: #2a3140;
   --card: #12141a;
   --dark: #050608;
-  --lime: #8eb6ff;
+  --lime: #4db2ff;
   --pine: #1d4ed8;
   --pine-deep: #d6e6ff;
   --link: #8eb6ff;
-  --good: #3dde8a;
-  --warn: #f0c14a;
-  --bad: #ff6b6b;
+  --good: #3ddc84;
+  --warn: #f5c542;
+  --bad: #ff5c6c;
+  --strain: #4db2ff;
+  --sleep: #c4a1ff;
+  --hrv: #5ee7e0;
+  --week: #ffb020;
+  --race: #f08cff;
+  --run-easy: #5eead4;
+  --run-long: #ff9a6b;
+  --run-tempo: #8aa4ff;
+  --run-intervals: #ff8ac4;
+  --run-race: #ffe14d;
+  --run-rest: #c5ced8;
   --amber: #ffd7a8;
   --amber-bg: #3a2a12;
   --stop: #ffb4b4;
@@ -278,7 +289,7 @@ textarea { min-height: 88px; resize: vertical; }
 .tick { display: grid; place-items: center; width: 44px; height: 44px; margin: 0 -8px; }
 .tick input { width: 22px; height: 22px; }
 .slim { height: 6px; background: #1a2c44; border-radius: 999px; overflow: hidden; }
-.slim span { display: block; height: 100%; background: var(--lime); }
+.slim span { display: block; height: 100%; background: linear-gradient(90deg, #9ad6ff, var(--strain)); }
 .tiles { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }
 .tile { padding: 10px 12px; }
 .tile .stat-sm { font-size: 1.15rem; }
@@ -318,14 +329,14 @@ textarea { min-height: 88px; resize: vertical; }
   display: flex;
 }
 .bar span { display: block; height: 100%; }
-.bar .planned { background: #3d6cb5; }
-.bar .actual { background: var(--lime); }
+.bar .planned { background: var(--week); }
+.bar .actual { background: var(--strain); }
 
 .chart { width: 100%; height: auto; display: block; }
 .legend { display: flex; gap: 14px; font-size: 13px; }
 .swatch { width: 12px; height: 12px; border-radius: 3px; display: inline-block; margin-right: 6px; }
-.swatch.planned { background: #3d6cb5; }
-.swatch.actual { background: var(--lime); }
+.swatch.planned { background: var(--week); }
+.swatch.actual { background: var(--strain); }
 
 .modal-back {
   position: fixed;
@@ -358,10 +369,30 @@ textarea { min-height: 88px; resize: vertical; }
 .ring[data-tone="green"] { --ring: var(--good); }
 .ring[data-tone="yellow"] { --ring: var(--warn); }
 .ring[data-tone="red"] { --ring: var(--bad); }
-.ring[data-tone="blue"] { --ring: var(--lime); }
+.ring[data-tone="blue"], .ring[data-tone="strain"] { --ring: var(--strain); }
+.ring[data-tone="sleep"] { --ring: var(--sleep); }
+.ring[data-tone="hrv"] { --ring: var(--hrv); }
+.ring[data-tone="week"] { --ring: var(--week); }
+.ring[data-tone="race"] { --ring: var(--race); }
 .ring[data-tone="muted"] { --ring: #3a4250; }
 .ring-copy { position: absolute; inset: 16px; display: grid; align-content: center; justify-items: center; text-align: center; }
-.ring-value { font-size: 1.55rem; font-weight: 720; letter-spacing: -0.04em; font-variant-numeric: tabular-nums; line-height: 1; }
+.ring-value { font-size: 1.55rem; font-weight: 720; letter-spacing: -0.04em; font-variant-numeric: tabular-nums; line-height: 1; color: var(--ring, var(--ink)); text-shadow: 0 0 16px color-mix(in srgb, var(--ring, var(--ink)) 55%, transparent); }
+.glow { text-shadow: 0 0 16px color-mix(in srgb, currentColor 50%, transparent); }
+.tone-good { color: var(--good); }
+.tone-warn { color: var(--warn); }
+.tone-bad { color: var(--bad); }
+.tone-strain { color: var(--strain); }
+.tone-sleep { color: var(--sleep); }
+.tone-hrv { color: var(--hrv); }
+.tone-week { color: var(--week); }
+.tone-race { color: var(--race); }
+.run-easy, .run-recovery { color: var(--run-easy); }
+.run-steady, .run-threshold, .run-marathon-pace { color: var(--run-tempo); }
+.run-intervals { color: var(--run-intervals); }
+.run-long { color: var(--run-long); }
+.run-race { color: var(--run-race); }
+.run-rest { color: var(--run-rest); }
+.type-key { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 6px; font-weight: 700; }
 .ring-label { margin-top: 4px; font-size: 0.62rem; letter-spacing: 0.14em; text-transform: uppercase; color: var(--muted); font-weight: 700; }
 .trend { display: grid; gap: 4px; min-height: 88px; text-decoration: none; color: inherit; }
 .inset { background: var(--bg); border: 1px solid var(--line); border-radius: 12px; padding: 12px; display: grid; gap: 8px; }

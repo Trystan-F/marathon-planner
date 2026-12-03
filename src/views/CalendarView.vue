@@ -152,6 +152,7 @@ const maxPlanned = computed(() => Math.max(1, ...blockWeeks.value.map((item) => 
       <div>
         <p class="kicker">Plan</p>
         <h1>{{ mode === 'week' ? 'This week' : 'Full block' }}</h1>
+        <p class="fine type-key"><span class="run-easy">Easy</span><span class="run-long">Long</span><span class="run-threshold">Tempo</span><span class="run-intervals">Intervals</span><span class="run-race">Race</span><span class="run-rest">Rest</span></p>
       </div>
       <button type="button" class="btn btn-primary" @click="sheet = 'block'">Add</button>
     </header>
@@ -206,7 +207,7 @@ const maxPlanned = computed(() => Math.max(1, ...blockWeeks.value.map((item) => 
               />
             </label>
             <RouterLink :to="{ name: 'session', params: { id: session.id } }">
-              <strong>{{ RUN_LABEL[session.type] }}</strong>
+              <strong :class="`run-${session.type}`">{{ RUN_LABEL[session.type] }}</strong>
               <small v-if="session.priority === 'optional'"> · optional</small>
               <small v-else-if="session.status === 'skipped'"> · {{ sessionStatusLabel(session.status, session.skipReason) }}</small>
             </RouterLink>
@@ -228,7 +229,7 @@ const maxPlanned = computed(() => Math.max(1, ...blockWeeks.value.map((item) => 
         </div>
         <p class="fine">{{ formatKm(item.summary.plannedMetres) }} km planned · {{ formatKm(item.summary.actualRunningMetres) }} km run · {{ item.summary.completedRunCount }}/{{ item.summary.targetRuns }} runs</p>
         <p v-for="session in item.sessions" :key="session.id" class="fine">
-          <RouterLink :to="{ name: 'session', params: { id: session.id } }">{{ weekdayShort(session.date) }} {{ RUN_LABEL[session.type] }}</RouterLink>
+          <RouterLink :class="`run-${session.type}`" :to="{ name: 'session', params: { id: session.id } }">{{ weekdayShort(session.date) }} {{ RUN_LABEL[session.type] }}</RouterLink>
           · {{ sessionStatusLabel(session.status, session.skipReason) }}
         </p>
       </article>
