@@ -3,7 +3,7 @@ import type { LocalDate, PlannedSession, RunLog, SessionStatus } from '../types'
 /** Where a row came from. Live ids are reserved for a later sync. */
 export type ActivitySourceId = 'garmin-file' | 'whoop-file' | 'garmin-live' | 'whoop-live' | 'strava-live';
 
-export type ActivityOrigin = 'garmin' | 'whoop';
+export type ActivityOrigin = 'garmin' | 'whoop' | 'strava';
 
 export type ActivityKind = 'run' | 'cycle' | 'sleep' | 'workout' | 'other';
 
@@ -20,6 +20,8 @@ export type StoredActivity = {
   id: string;
   /** Stable across re-imports of the same export. */
   dedupeKey: string;
+  /** Other keys for the same run, such as a Strava id and a Garmin file of that run. */
+  aliasKeys?: string[];
   source: ActivityOrigin;
   kind: ActivityKind;
   date: LocalDate;

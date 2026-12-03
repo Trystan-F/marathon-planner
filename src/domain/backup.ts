@@ -25,6 +25,11 @@ export function validateAppData(value: unknown): Validation {
   if (value.activities === undefined) value.activities = [];
   if (value.activityApplications === undefined) value.activityApplications = [];
   if (value.dismissedActivityMatches === undefined) value.dismissedActivityMatches = [];
+  if (value.sync === undefined) value.sync = { workerUrl: '', accessToken: '', lastSyncedAt: null };
+  if (!isRecord(value.sync) || typeof value.sync.workerUrl !== 'string' || typeof value.sync.accessToken !== 'string') {
+    return fail('sync settings are incomplete.');
+  }
+  if (value.sync.lastSyncedAt != null && typeof value.sync.lastSyncedAt !== 'string') return fail('sync lastSyncedAt is invalid.');
   if (typeof value.onboarded !== 'boolean') return fail('onboarded must be true or false.');
   if (!isRecord(value.profile)) return fail('profile is missing.');
   if (!GUIDANCE_SET.has(String(value.profile.guidance))) return fail('profile.guidance is not a known value.');
@@ -98,7 +103,7 @@ export function validateAppData(value: unknown): Validation {
     if (!isRecord(activity)) return fail('An imported activity is not an object.');
     if (typeof activity.id !== 'string' || typeof activity.dedupeKey !== 'string') return fail('An imported activity is missing an id.');
     if (!isValidDate(String(activity.date))) return fail(`Activity ${String(activity.id)} has a bad date.`);
-    if (activity.source !== 'garmin' && activity.source !== 'whoop') return fail(`Activity ${String(activity.id)} has a bad source.`);
+    if (activity.source !== 'garmin' && activity.source !== 'whoop' && activity.source !== 'strava') return fail(`Activity ${String(activity.id)} has a bad source.`);
   }
   for (const application of value.activityApplications) {
     if (!isRecord(application)) return fail('An activity link is not an object.');

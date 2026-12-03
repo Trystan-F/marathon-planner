@@ -37,6 +37,7 @@ function placeNavAboveBrowserChrome(): void {
 }
 
 onMounted(() => {
+  if (planner.data.onboarded) void planner.syncConnections(false);
   placeNavAboveBrowserChrome();
   window.visualViewport?.addEventListener('resize', placeNavAboveBrowserChrome);
   window.visualViewport?.addEventListener('scroll', placeNavAboveBrowserChrome);

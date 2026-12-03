@@ -46,7 +46,8 @@ Pages source is **GitHub Actions** (`.github/workflows/pages.yml`). You can star
 ## Architecture
 
 ```
-src/domain/     Pure planning code and tests. No Vue.
+src/domain/     Pure planning code, file import, sync mapping and tests. No Vue.
+sync-worker/    Cloudflare Worker for Strava and WHOOP. Tokens stay there.
 src/stores/     Pinia store. Loads and saves one AppData document.
 src/views/      Screens: setup, today, calendar, session, log, progress, stats, settings.
 src/components/ Shell, workout steps, suggestions, mileage chart.
@@ -73,40 +74,57 @@ src/components/ Shell, workout steps, suggestions, mileage chart.
 
 ## Known limitations
 
-- Garmin and WHOOP data can be imported from files you download yourself. The files stay in IndexedDB on this device and are not uploaded. Live Garmin, WHOOP and Strava sync is not built; the import layer has a slot for it. Workout copy is still plain text. Nothing is sent to a watch.
-- The activities CSV does not include splits. Splits come from a FIT file. Garmin often downloads that FIT inside a zip; unzip it first.
-
-## Import Garmin and WHOOP
-
-Set Garmin Connect and WHOOP to metric units before you export, so distances stay in kilometres.
-
-**Garmin activities CSV**
-
-1. In a browser, sign in at [connect.garmin.com](https://connect.garmin.com).
-2. Open **Activities**, then **All Activities**. Filter to running if you want a smaller file.
-3. Scroll until the runs you care about have loaded. Export CSV only includes rows the list has loaded.
-4. Choose **Export CSV** at the top right.
-5. In the app, open **Stats** and choose that CSV.
-
-**One Garmin activity, with splits**
-
-1. Open the activity on connect.garmin.com (Safari on iPhone; the Connect app does not export files).
-2. Use the gear icon and choose **Export Original**.
-3. Unzip the download and import the `.fit` file on the Stats screen.
-
-**WHOOP**
-
-1. Open the WHOOP app and tap **More**.
-2. On iPhone open **App Settings**, then **Data Export**. On Android open **Data Export**.
-3. Confirm the email and create the export. WHOOP emails a link, often within a day, and the link expires after about a week.
-4. Download the zip and import `physiological_cycles.csv`, `sleeps.csv` and `workouts.csv`. Journal entries are ignored.
-
-Imported runs that fall on a planned day are offered as a match. Nothing is written onto the plan until you confirm, and the planned distance is left as it is.
-- No accounts, cloud sync, or AI-written plans. The rules engine is deterministic.
+- Workout copy is still plain text. Nothing is sent to a watch. There is no direct Garmin Connect API. Garmin runs arrive when Garmin is linked to Strava, or from a CSV or FIT file.
+- The activities CSV does not include splits. Splits come from a FIT file or from Strava laps. Garmin often downloads a FIT inside a zip; unzip it first.
+- Sync runs on the worker every six hours, and when Strava or WHOOP sends a webhook. The phone also syncs when you open it, pull down on Stats, or tap Sync now. A run is not written onto the plan until you confirm it.
+- File import remains available if sync is down.
 - Fuel, pace and readiness notes are planning reminders, not medical, dietetic or coaching clearance.
-- Heart rate is whatever you type. It is not interpreted as rhythm, safety or a fitness ceiling.
+- Heart rate is whatever the file, Strava, WHOOP or you recorded. It is not interpreted as rhythm, safety or a fitness ceiling.
 - Drag-and-drop moving works with a mouse. On a phone, use the date field on the session.
-- The service worker caches the app shell after the first visit. Your training data lives in IndexedDB and is not uploaded.
+- The service worker caches the app shell after the first visit. Training data lives in IndexedDB. Synced copies also live in your private worker database, not in this repository.
 - English (UK) only. One schema version; older or newer backup files are rejected.
 - Holiday dates are never invented. You add travel and ski blocks yourself.
 - The live site appears only after a successful Pages deploy from `main`.
+
+## Import files
+
+Set Garmin Connect and WHOOP to kilometres before you export.
+
+1. Garmin CSV: connect.garmin.com → Activities → All Activities → scroll the list → **Export CSV** → Stats → Choose files.
+2. One Garmin FIT: open the activity on connect.garmin.com (Safari on iPhone) → gear → **Export Original** → unzip → import the `.fit`.
+3. WHOOP: app → More → App Settings → Data Export (Android: More → Data Export). Import `physiological_cycles.csv`, `sleeps.csv` and `workouts.csv` from the email. The link usually arrives within a day and expires after about a week.
+
+## Automatic Strava and WHOOP sync
+
+The worker is a separate app in `sync-worker/`. The Garmin send worker is a different, unmerged branch, so they do not share a folder. Synced rows and OAuth tokens live in one D1 database: activities need date and dedupe queries, and tokens are two rows in the same place. The HTTP API never returns tokens. CORS allows only `https://trystan-f.github.io`. The phone sends `Authorization: Bearer <ACCESS_TOKEN>`.
+
+1. Strava API app: open [strava.com/settings/api](https://www.strava.com/settings/api) and create an app. Set the Authorization Callback Domain to the worker host only, for example `marathon-sync.<account>.workers.dev`, with no path. Copy the client id and client secret.
+2. Link Garmin to Strava: connect.garmin.com → account menu → Settings → Connected Apps → Strava → Connect. New Garmin activities then show up in Strava, which is what this app reads.
+3. WHOOP app: open [developer.whoop.com](https://developer.whoop.com/) and create an app. Redirect URI: `https://<worker-host>/oauth/whoop/callback`. Scopes: `read:recovery`, `read:cycles`, `read:sleep`, `read:workout`, `offline`. Copy the client id, client secret, and the webhook secret from the dashboard.
+4. From `sync-worker/`:
+   ```bash
+   npx wrangler d1 create marathon-sync
+   ```
+   Put the printed database id in `wrangler.toml` in place of `REPLACE_WITH_D1_DATABASE_ID`.
+   ```bash
+   npx wrangler d1 execute marathon-sync --remote --file=schema.sql
+   npx wrangler secret put ACCESS_TOKEN
+   npx wrangler secret put STRAVA_CLIENT_ID
+   npx wrangler secret put STRAVA_CLIENT_SECRET
+   npx wrangler secret put STRAVA_VERIFY_TOKEN
+   npx wrangler secret put WHOOP_CLIENT_ID
+   npx wrangler secret put WHOOP_CLIENT_SECRET
+   npx wrangler secret put WHOOP_WEBHOOK_SECRET
+   npx wrangler deploy
+   ```
+   `ACCESS_TOKEN` is a password you invent. The other secrets are the values from the steps above. `STRAVA_VERIFY_TOKEN` is another password you invent.
+5. Strava webhook, once, after deploy:
+   ```bash
+   curl -X POST https://www.strava.com/api/v3/push_subscriptions \
+     -F client_id=STRAVA_CLIENT_ID \
+     -F client_secret=STRAVA_CLIENT_SECRET \
+     -F callback_url=https://<worker-host>/strava/webhook \
+     -F verify_token=STRAVA_VERIFY_TOKEN
+   ```
+6. WHOOP webhook: in the WHOOP developer dashboard, add `https://<worker-host>/whoop/webhook` as a v2 webhook URL. The six-hour cron still syncs if a webhook is missed.
+7. In the app, Settings → Connections: paste the worker URL and the same `ACCESS_TOKEN`, then Connect Strava and Connect WHOOP. Opening the app, pulling down on Stats, or Sync now fetches activities since the plan start. A matching planned day waits for confirmation and does not change the planned distance.
