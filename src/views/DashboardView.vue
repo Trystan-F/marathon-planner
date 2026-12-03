@@ -12,6 +12,8 @@ import { paceSecondsPerKm } from '../domain/pace';
 import { runsOn } from '../domain/imports/match';
 import { latestWhoopRecovery } from '../domain/imports/stats';
 import { recoverySignal } from '../domain/recoverySignal';
+import { shoeWarning, shoeStatuses } from '../domain/shoes';
+import { sportLoads } from '../domain/sportLoad';
 import { formatLoad, LOAD_LIGHT_BELOW, LOAD_STEADY_MAX, loadBandCopy, SEVEN_DAY_LOAD_SCALE, sevenDayTrainingLoad } from '../domain/imports/trainingLoad';
 import { activeWeekStart, nextSession, summariseWeek, weekTarget } from '../domain/schedule';
 import { usePlanner } from '../stores/planner';
@@ -69,6 +71,8 @@ watch(loadOpen, (open) => {
 onUnmounted(() => window.removeEventListener('keydown', onEscape));
 
 const signal = computed(() => recoverySignal(planner.data.activities, planner.today));
+const todaySport = computed(() => sportLoads(planner.data.activities, planner.today));
+const shoesNote = computed(() => shoeWarning(shoeStatuses(planner.data.shoes, planner.data.activities, planner.data.logs)));
 const recoveryProposal = computed(() => planner.proposals.some((item) => item.rule === 'recovery'));
 
 const waiting = computed(() => {
@@ -95,6 +99,12 @@ const waiting = computed(() => {
       @apply="planner.apply(proposal)"
       @dismiss="planner.dismiss(proposal.id)"
     />
+
+    <section v-if="shoesNote" class="banner banner-warn" role="status"><p>{{ shoesNote }}</p></section>
+    <section v-if="todaySport.length" class="card stack">
+      <p class="kicker">Other sport</p>
+      <p v-for="item in todaySport" :key="item.id">{{ item.name }}<template v-if="item.strain != null"> · strain {{ item.strain }}</template><template v-if="item.hard"> · hard day for the next run</template></p>
+    </section>
 
     <section v-if="signal && !recoveryProposal" class="card stack">
       <p class="kicker">Recovery</p>

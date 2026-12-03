@@ -47,6 +47,8 @@ export type StoredActivity = {
   sleepMinutes?: number;
   sleepPerformancePct?: number;
   splits?: ActivitySplit[];
+  /** Set on Garmin runs when a default shoe exists. Editable per run. */
+  shoeId?: string;
 };
 
 export type ImportFile = {

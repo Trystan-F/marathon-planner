@@ -25,6 +25,8 @@ export function validateAppData(value: unknown): Validation {
   if (value.activities === undefined) value.activities = [];
   if (value.activityApplications === undefined) value.activityApplications = [];
   if (value.dismissedActivityMatches === undefined) value.dismissedActivityMatches = [];
+  if (value.shoes === undefined) value.shoes = [];
+  if (isRecord(value.profile) && value.profile.defaultShoeId === undefined) value.profile.defaultShoeId = null;
   if (value.sync === undefined) value.sync = { workerUrl: '', accessToken: '', lastSyncedAt: null };
   if (!isRecord(value.sync) || typeof value.sync.workerUrl !== 'string' || typeof value.sync.accessToken !== 'string') {
     return fail('sync settings are incomplete.');

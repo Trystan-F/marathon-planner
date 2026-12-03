@@ -114,6 +114,7 @@ export type RunLog = {
   notes?: string;
   reps?: { metres: number; seconds: number; recoverySeconds?: number; notes?: string }[];
   fuel?: { carbGrams?: number; fluidMl?: number; tolerance?: string };
+  shoeId?: string;
   terrainNotes?: string;
   /** True when the log was created by ticking the session done, using planned distance and time. */
   autoCompleted?: boolean;
@@ -151,6 +152,8 @@ export type AthleteProfile = {
   waterCarry: string;
   breakfastNotes: string;
   speedSessionNotes: string;
+  /** Garmin runs without a shoe pick this up. Null until one is chosen. */
+  defaultShoeId: string | null;
 };
 
 export type Race = {
@@ -278,6 +281,13 @@ export type Proposal = {
   goalReview?: GoalReview;
 };
 
+export type Shoe = {
+  id: string;
+  name: string;
+  limitMetres: number;
+  retired: boolean;
+};
+
 export type AppData = {
   schemaVersion: 1;
   onboarded: boolean;
@@ -298,6 +308,8 @@ export type AppData = {
   activityApplications: ActivityApplication[];
   /** `${activityId}:${sessionId}` pairs the athlete dismissed. */
   dismissedActivityMatches: string[];
+  /** Pairs of shoes. Missing on older saves, which load as an empty list. */
+  shoes: Shoe[];
   /** Worker address and the shared access token. Empty until the athlete fills them in. */
   sync: SyncSettings;
 };

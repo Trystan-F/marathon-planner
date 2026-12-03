@@ -3,7 +3,8 @@ import { ref } from 'vue';
 import ConnectionsCard from '../components/ConnectionsCard.vue';
 import { serializeAppData, workoutsCsv } from '../domain/backup';
 import { isValidDate } from '../domain/dates';
-import { formatDuration, formatKmh, formatPace, formatUkDate, parseClock } from '../domain/format';
+import { formatDuration, formatKm, formatKmh, formatPace, formatUkDate, parseClock } from '../domain/format';
+import { DEFAULT_SHOE_LIMIT_METRES, shoeStatuses } from '../domain/shoes';
 import { uid } from '../domain/ids';
 import { PACE_PRESET_LABEL, PACE_PRESET_ORDER, paceRangeIsSane } from '../domain/pace';
 import { usePlanner } from '../stores/planner';
@@ -14,6 +15,16 @@ const planner = usePlanner();
 const message = ref('');
 const confirmDelete = ref(false);
 const paceError = ref('');
+const shoeName = ref('');
+
+function addShoe(): void {
+  const name = shoeName.value.trim();
+  if (!name) return;
+  const shoe = { id: uid('shoe'), name, limitMetres: DEFAULT_SHOE_LIMIT_METRES, retired: false };
+  planner.data.shoes.push(shoe);
+  if (!planner.data.profile.defaultShoeId) planner.data.profile.defaultShoeId = shoe.id;
+  shoeName.value = '';
+}
 
 const guidanceCopy: Record<ExerciseGuidance, string> = {
   unknown: 'Unknown',
@@ -292,6 +303,19 @@ function setGel(value: string): void {
         <button type="button" class="btn btn-secondary" @click="planner.removeResult(result.id)">Remove</button>
       </article>
       <button type="button" class="btn btn-secondary" @click="addResult">Add result</button>
+    </section>
+
+    <section class="card stack">
+      <h2>Shoes</h2>
+      <p class="fine">Garmin runs pick up the default pair. The same day's logged distance is not counted twice. The limit starts at 600 km.</p>
+      <p v-for="item in shoeStatuses(planner.data.shoes, planner.data.activities, planner.data.logs)" :key="item.shoe.id">
+        {{ item.shoe.name }} · {{ formatKm(item.metres) }} / {{ formatKm(item.shoe.limitMetres) }} km
+        <template v-if="item.level === 'over'"> · past the limit</template>
+        <template v-else-if="item.level === 'near'"> · close to the limit</template>
+        <template v-if="planner.data.profile.defaultShoeId === item.shoe.id"> · default</template>
+      </p>
+      <label class="field"><span>New pair</span><input v-model="shoeName" /></label>
+      <button type="button" class="btn btn-secondary" @click="addShoe">Add shoe</button>
     </section>
 
     <section class="card stack">

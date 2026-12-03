@@ -5,6 +5,7 @@ import PaceText from '../components/PaceText.vue';
 import { addDays, isValidDate, weekdayIndex } from '../domain/dates';
 import { formatKm, formatUkDate, formatUkShort, weekdayShort } from '../domain/format';
 import { primaryPace } from '../domain/workout';
+import { sportLoads } from '../domain/sportLoad';
 import { uid } from '../domain/ids';
 import { PHASE_LABEL, RUN_LABEL, sessionStatusLabel } from '../domain/labels';
 import { activeWeekStart, moveWarnings, sessionsInWeek, summariseWeek, weekTarget } from '../domain/schedule';
@@ -192,6 +193,7 @@ const maxPlanned = computed(() => Math.max(1, ...blockWeeks.value.map((item) => 
             <span v-if="date === planner.today" class="fine">Today</span>
           </div>
           <p v-for="item in commitmentsFor(date)" :key="item.id" class="commit-line">{{ item.label }}</p>
+          <p v-for="item in sportLoads(planner.data.activities, date)" :key="item.id" class="commit-line">{{ item.name }}<template v-if="item.strain != null"> · strain {{ item.strain }}</template><template v-if="item.hard"> · hard</template></p>
           <div
             v-for="session in sessionsFor(date)"
             :key="session.id"
