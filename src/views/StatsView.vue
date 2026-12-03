@@ -4,7 +4,9 @@ import { useRoute } from 'vue-router';
 import { RouterLink } from 'vue-router';
 import TrendChart from '../components/TrendChart.vue';
 import PaceText from '../components/PaceText.vue';
-import { formatKm, formatPaceWithSpeed, formatUkDate, formatUkShort } from '../domain/format';
+import { fitnessSeries } from '../domain/fitness';
+import { formatDuration, formatKm, formatPaceWithSpeed, formatUkDate, formatUkShort } from '../domain/format';
+import { bestMarathonEstimate, effortsFrom, estimateCaveat, goalPaceLabel, latestVo2Estimate, predictionTrend } from '../domain/predict';
 import {
   aligned,
   collectRuns,
@@ -54,6 +56,29 @@ const recovery = computed(() => recoverySeries(planner.data.activities, planner.
 const sleep = computed(() => sleepSeries(planner.data.activities, planner.today, range.value));
 const strain = computed(() => strainSeries(planner.data.activities, planner.today, range.value));
 const load = computed(() => loadSeries(planner.data.activities, planner.today, range.value));
+const fitness = computed(() => {
+  const start = planner.data.weeks[0]?.weekStart ?? planner.today;
+  const end = planner.today < start ? start : planner.today;
+  return fitnessSeries(planner.data.activities, start, end);
+});
+const fitnessHasLoad = computed(() => fitness.value.some((point) => point.garminLoad > 0));
+const strainOnly = computed(() => fitness.value.filter((point) => point.whoopStrain != null));
+const taperNote = computed(() => {
+  const taper = planner.data.weeks.filter((week) => week.phase === 'taper' || week.phase === 'race');
+  const starts = taper[0] ? formatUkDate(taper[0].weekStart) : 'the last two weeks';
+  return `Taper is marked from ${starts}. Race day is ${formatUkDate(planner.data.race.date)}. Form is fitness minus fatigue. A higher form number means the recent week has been lighter than the longer average. It is not a medical score.`;
+});
+const raceEfforts = computed(() => effortsFrom(planner.data.logs, planner.data.activities, planner.today));
+const raceEstimate = computed(() => bestMarathonEstimate(raceEfforts.value));
+const vo2Estimate = computed(() => latestVo2Estimate(planner.data.activities, planner.today));
+const goalPaceText = computed(() => goalPaceLabel(planner.data.race.primaryGoalSeconds, planner.data.race.distanceMetres));
+const predictPoints = computed(() =>
+  predictionTrend(
+    raceEfforts.value,
+    planner.data.weeks.filter((week) => week.weekStart <= planner.today).map((week) => week.weekStart),
+  ),
+);
+
 const loadNote = computed(() => {
   const hasLoad = load.value.points.some((point) => (point.values[0] ?? 0) > 0);
   if (load.value.label === 'Training load') {
@@ -79,6 +104,10 @@ watch(
   },
   { immediate: true },
 );
+
+function formatPredictMinutes(minutes: number): string {
+  return formatDuration(minutes * 60);
+}
 
 function filled(points: ChartPoint[], index = 0): boolean {
   return points.some((point) => point.values[index] != null);
@@ -219,6 +248,38 @@ async function onFiles(event: Event): Promise<void> {
       <h2>{{ load.label }}</h2>
       <TrendChart v-if="filled(load.points)" :labels="load.points.map((point) => point.label)" :series="[{ label: load.label, values: load.points.map((point) => point.values[0] ?? null), kind: 'bar', colour: '#4db2ff' }]" />
       <p class="fine">{{ loadNote }}</p>
+    </section>
+
+    <section id="fitness" class="card stack">
+      <h2>Fitness and fatigue</h2>
+      <p class="fine">{{ taperNote }}</p>
+      <p class="fine">Fitness uses Garmin Training Load only, averaged over 42 days. Fatigue uses the same load over 7 days. WHOOP strain is a different scale and stays off this average.</p>
+      <TrendChart
+        v-if="fitnessHasLoad"
+        :labels="fitness.map((point) => formatUkShort(point.date))"
+        :series="[
+          { label: 'Fitness', values: fitness.map((point) => point.fitness), colour: '#ffb020' },
+          { label: 'Fatigue', values: fitness.map((point) => point.fatigue), colour: '#4db2ff' },
+          { label: 'Form', values: fitness.map((point) => point.form), colour: '#3ddc84' },
+        ]"
+      />
+      <p v-else class="fine">Garmin Training Load will draw this once a run has been synced or imported.</p>
+      <p v-if="strainOnly.length" class="fine">{{ strainOnly.length }} day{{ strainOnly.length === 1 ? '' : 's' }} had WHOOP strain and no Garmin load. Those days are not added into fitness.</p>
+    </section>
+
+    <section id="predict" class="card stack">
+      <h2>Race estimate</h2>
+      <p v-if="raceEstimate">Riegel from {{ raceEstimate.effort.label }} on {{ formatUkDate(raceEstimate.effort.date) }}: {{ formatDuration(raceEstimate.seconds) }}.</p>
+      <p v-else>No recent run between 5 km and 32 km is close enough to estimate from.</p>
+      <p v-if="vo2Estimate">Garmin VO2 max {{ vo2Estimate.vo2 }} on {{ formatUkDate(vo2Estimate.date) }} reads as about {{ formatDuration(vo2Estimate.seconds) }} on a coarse table. That is the watch's estimate, not a lab test.</p>
+      <p class="fine">Goal pace {{ goalPaceText }}.</p>
+      <p class="fine">{{ estimateCaveat(goalPaceText) }}</p>
+      <TrendChart
+        v-if="predictPoints.some((point) => point.seconds != null)"
+        :labels="predictPoints.map((point) => formatUkShort(point.label))"
+        :series="[{ label: 'Riegel', values: predictPoints.map((point) => (point.seconds == null ? null : Math.round(point.seconds / 60))), colour: '#f08cff' }]"
+        :format-value="formatPredictMinutes"
+      />
     </section>
 
     <section class="card stack">

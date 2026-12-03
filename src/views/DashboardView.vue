@@ -11,6 +11,7 @@ import { RUN_LABEL } from '../domain/labels';
 import { paceSecondsPerKm } from '../domain/pace';
 import { runsOn } from '../domain/imports/match';
 import { latestWhoopRecovery } from '../domain/imports/stats';
+import { recoverySignal } from '../domain/recoverySignal';
 import { formatLoad, LOAD_LIGHT_BELOW, LOAD_STEADY_MAX, loadBandCopy, SEVEN_DAY_LOAD_SCALE, sevenDayTrainingLoad } from '../domain/imports/trainingLoad';
 import { activeWeekStart, nextSession, summariseWeek, weekTarget } from '../domain/schedule';
 import { usePlanner } from '../stores/planner';
@@ -67,6 +68,9 @@ watch(loadOpen, (open) => {
 
 onUnmounted(() => window.removeEventListener('keydown', onEscape));
 
+const signal = computed(() => recoverySignal(planner.data.activities, planner.today));
+const recoveryProposal = computed(() => planner.proposals.some((item) => item.rule === 'recovery'));
+
 const waiting = computed(() => {
   const session = upcoming.value;
   if (!session) return [];
@@ -91,6 +95,12 @@ const waiting = computed(() => {
       @apply="planner.apply(proposal)"
       @dismiss="planner.dismiss(proposal.id)"
     />
+
+    <section v-if="signal && !recoveryProposal" class="card stack">
+      <p class="kicker">Recovery</p>
+      <p>{{ signal.reason }}</p>
+      <p class="fine">No quality or long run today or tomorrow, so nothing on the plan is changed.</p>
+    </section>
 
     <section class="scores" aria-label="Scores">
       <RouterLink class="score-link" :to="{ name: 'stats', query: { focus: 'recovery' } }" :aria-label="recovery == null ? 'WHOOP recovery not synced yet' : `WHOOP recovery ${Math.round(recovery)} percent`">
