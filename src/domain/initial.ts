@@ -593,5 +593,6 @@ export function createInitialData(): AppData {
     activities: [],
     activityApplications: [],
     dismissedActivityMatches: [],
+    sync: { workerUrl: '', accessToken: '', lastSyncedAt: null },
   };
 }

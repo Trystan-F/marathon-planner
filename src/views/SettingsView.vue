@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { ref } from 'vue';
+import ConnectionsCard from '../components/ConnectionsCard.vue';
 import { serializeAppData, workoutsCsv } from '../domain/backup';
 import { isValidDate } from '../domain/dates';
 import { formatDuration, formatPace, formatUkDate, parseClock } from '../domain/format';
@@ -167,8 +168,9 @@ function setGel(value: string): void {
     <header>
       <p class="kicker">Settings</p>
       <h1>On this device</h1>
-      <p class="lede">Body, medical and training details stay in this browser. There is no account and no upload.</p>
+      <p class="lede">Body and training details stay in this browser. Garmin runs and WHOOP recovery sync only through your own worker.</p>
     </header>
+    <ConnectionsCard />
     <p v-if="message" class="banner banner-info" role="status">{{ message }}</p>
 
     <section class="card stack">
@@ -314,7 +316,7 @@ function setGel(value: string): void {
 
     <section class="card stack">
       <h2>Delete everything on this device</h2>
-      <p class="fine">This removes the plan, logs, body details and history from this browser. It does not contact a server, because there is not one.</p>
+      <p class="fine">This removes the plan, logs and the worker address from this browser. It does not delete the Garmin or WHOOP session stored on the worker.</p>
       <button v-if="!confirmDelete" type="button" class="btn btn-danger" @click="confirmDelete = true">Delete all local data</button>
       <div v-else class="cluster">
         <button type="button" class="btn btn-danger" @click="planner.resetAll()">Confirm delete</button>

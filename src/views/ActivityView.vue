@@ -23,6 +23,7 @@ const facts = computed(() => {
   if (current.elevationGainMetres != null) rows.push({ label: 'Ascent', value: `${current.elevationGainMetres} m` });
   if (current.trainingEffect != null) rows.push({ label: 'Effect', value: String(current.trainingEffect) });
   if (current.trainingLoad != null) rows.push({ label: 'Load', value: String(current.trainingLoad) });
+  if (current.vo2Max != null) rows.push({ label: 'VO2 max', value: String(current.vo2Max) });
   if (current.recoveryPct != null) rows.push({ label: 'Recovery', value: `${current.recoveryPct}%` });
   if (current.hrvMs != null) rows.push({ label: 'HRV', value: `${current.hrvMs} ms` });
   if (current.restingHr != null) rows.push({ label: 'Resting HR', value: String(current.restingHr) });

@@ -1,0 +1,179 @@
+import { describe, expect, it } from 'vitest';
+import { mergeActivities } from '../imports/merge';
+import { handleSyncRequest, whoopSignatureValid } from './handle';
+import { GARMIN_API, GARMIN_DI_TOKEN_URL, GARMIN_SSO } from './garminLogin';
+import { mapGarminActivity, mapWhoopRecords } from './map';
+import { createMemorySyncStore } from './store';
+
+const secrets = {
+  accessToken: 'app-secret',
+  garminEmail: 'runner@example.com',
+  garminPassword: 'secret-password',
+  whoopClientId: 'whoop-id',
+  whoopClientSecret: 'whoop-secret',
+  whoopWebhookSecret: 'hook-secret',
+};
+
+const jwt = (exp: number) => `aaa.${btoa(JSON.stringify({ exp }))}.ccc`;
+
+function request(path: string, init: RequestInit = {}): Request {
+  return new Request(`https://sync.example${path}`, init);
+}
+
+function authed(path: string, init: RequestInit = {}): Request {
+  const headers = new Headers(init.headers);
+  headers.set('Authorization', 'Bearer app-secret');
+  headers.set('Origin', 'https://trystan-f.github.io');
+  return request(path, { ...init, headers });
+}
+
+describe('garmin and whoop mapping', () => {
+  it('maps a Garmin run with splits, heart rate, cadence, climb, effect, load and VO2', () => {
+    const activity = mapGarminActivity(
+      {
+        activityId: 42,
+        activityName: 'Easy',
+        activityType: { typeKey: 'running' },
+        startTimeGMT: '2026-12-01 07:40:00',
+        distance: 5020,
+        movingDuration: 1650,
+        averageHR: 142,
+        maxHR: 168,
+        averageRunningCadenceInStepsPerMinute: 172,
+        elevationGain: 42,
+        aerobicTrainingEffect: 3.2,
+        activityTrainingLoad: 45,
+        vO2MaxValue: 51,
+      },
+      [{ lapIndex: 1, distance: 1000, duration: 320, averageHR: 140 }],
+    );
+    expect(activity?.dedupeKey).toBe('garmin:42');
+    expect(activity?.date).toBe('2026-12-01');
+    expect(activity?.kind).toBe('run');
+    expect(activity?.averageHr).toBe(142);
+    expect(activity?.cadenceSpm).toBe(172);
+    expect(activity?.elevationGainMetres).toBe(42);
+    expect(activity?.trainingEffect).toBe(3.2);
+    expect(activity?.trainingLoad).toBe(45);
+    expect(activity?.vo2Max).toBe(51);
+    expect(activity?.splits?.[0]?.averageHr).toBe(140);
+    expect(mapGarminActivity({ activityId: 1, activityType: { typeKey: 'cycling' }, startTimeGMT: '2026-12-01 07:40:00' })).toBeNull();
+  });
+
+  it('folds a matching WHOOP run into the Garmin run as strain only', () => {
+    const garmin = mapGarminActivity({
+      activityId: 7,
+      activityName: 'Easy',
+      activityType: { typeKey: 'running' },
+      startTimeGMT: '2026-12-01 07:40:00',
+      distance: 5020,
+      duration: 1650,
+      averageHR: 142,
+    });
+    const whoop = mapWhoopRecords({
+      workouts: [{ id: 'wo-1', start: '2026-12-01T07:42:00Z', end: '2026-12-01T08:09:00Z', sport_name: 'running', score: { strain: 8.1, average_heart_rate: 150, distance_meter: 4900 } }],
+    })[0];
+    const merged = mergeActivities(garmin ? [garmin] : [], whoop ? [whoop] : []);
+    expect(merged.activities.filter((item) => item.kind === 'run')).toHaveLength(1);
+    expect(merged.activities[0]?.source).toBe('garmin');
+    expect(merged.activities[0]?.strain).toBe(8.1);
+    expect(merged.activities[0]?.averageHr).toBe(142);
+    expect(merged.activities[0]?.aliasKeys).toContain('whoop-api:workout:wo-1');
+  });
+
+  it('keeps a WHOOP run that does not match a Garmin run, and marks it', () => {
+    const whoop = mapWhoopRecords({
+      workouts: [{ id: 'wo-2', start: '2026-12-02T18:00:00Z', end: '2026-12-02T18:30:00Z', sport_name: 'running', score: { strain: 6, distance_meter: 4000 } }],
+    });
+    const merged = mergeActivities([], whoop);
+    expect(merged.activities[0]?.name.startsWith('WHOOP')).toBe(true);
+    expect(merged.activities[0]?.source).toBe('whoop');
+  });
+
+  it('keeps WHOOP recovery on the cycle and not on a Garmin run', () => {
+    const rows = mapWhoopRecords({
+      cycles: [{ id: 7, start: '2026-12-01T23:30:00.000Z', score: { strain: 10.4 } }],
+      recoveries: [{ cycle_id: 7, score: { recovery_score: 72, resting_heart_rate: 48, hrv_rmssd_milli: 62.4 } }],
+      sleeps: [{ id: 'sleep-1', start: '2026-12-01T23:30:00.000Z', score: { sleep_performance_percentage: 85, stage_summary: { total_light_sleep_time_milli: 3_600_000, total_slow_wave_sleep_time_milli: 3_600_000, total_rem_sleep_time_milli: 1_800_000 } } }],
+    });
+    expect(rows.find((row) => row.kind === 'cycle')?.recoveryPct).toBe(72);
+    expect(rows.find((row) => row.kind === 'cycle')?.hrvMs).toBe(62);
+    expect(rows.find((row) => row.kind === 'sleep')?.sleepMinutes).toBe(150);
+  });
+});
+
+describe('sync worker', () => {
+  it('signs into Garmin, stores the run, and keeps the last good sync when a later pull fails', async () => {
+    const store = createMemorySyncStore();
+    let activitiesFail = false;
+    const fetchImpl: typeof fetch = async (input, init) => {
+      const url = String(input);
+      if (url.startsWith(`${GARMIN_SSO}/mobile/sso`)) return new Response('<html>', { status: 200 });
+      if (url.includes('/mobile/api/login')) {
+        return Response.json({ responseStatus: { type: 'SUCCESSFUL' }, serviceTicketId: 'ticket-1' });
+      }
+      if (url === GARMIN_DI_TOKEN_URL) {
+        const body = String(init?.body ?? '');
+        if (body.includes('refresh_token')) return new Response('no', { status: 400 });
+        return Response.json({ access_token: jwt(Math.floor(Date.now() / 1000) + 7200), refresh_token: 'refresh-1' });
+      }
+      if (url.includes('/activitylist-service/')) {
+        if (activitiesFail) return new Response('down', { status: 500 });
+        return Response.json([{
+          activityId: 7,
+          activityName: 'Park',
+          activityType: { typeKey: 'running' },
+          startTimeGMT: '2026-12-01 08:00:00',
+          distance: 5000,
+          movingDuration: 1600,
+          averageHR: 140,
+          aerobicTrainingEffect: 2.8,
+        }]);
+      }
+      if (url.includes('/splits')) return Response.json({ lapDTOs: [{ lapIndex: 1, distance: 1000, duration: 300, averageHR: 138 }] });
+      return new Response('missing', { status: 404 });
+    };
+    const first = await handleSyncRequest(authed('/sync', { method: 'POST', body: JSON.stringify({ since: '2026-11-30' }) }), store, secrets, fetchImpl);
+    const body = (await first.json()) as { activities: { dedupeKey: string; splits?: unknown[] }[]; warnings: string[]; garmin: { lastError: string | null } };
+    expect(body.activities.map((item) => item.dedupeKey)).toContain('garmin:7');
+    expect(body.activities[0]?.splits).toHaveLength(1);
+    expect(body.garmin.lastError).toBeNull();
+    const good = (await store.getSyncState('garmin')).lastSyncedAt;
+    activitiesFail = true;
+    await store.putToken({ ...(await store.getToken('garmin'))!, accessToken: jwt(1) });
+    const second = await handleSyncRequest(authed('/sync', { method: 'POST', body: JSON.stringify({ since: '2026-11-30' }) }), store, secrets, fetchImpl);
+    const again = (await second.json()) as { garmin: { lastError: string | null; lastSyncedAt: string | null }; activities: { dedupeKey: string }[] };
+    expect(again.garmin.lastError).toMatch(/Garmin/);
+    expect(again.garmin.lastSyncedAt).toBe(good);
+    expect(again.activities.map((item) => item.dedupeKey)).toContain('garmin:7');
+  });
+
+  it('asks for a Garmin code and then stores the session', async () => {
+    const store = createMemorySyncStore();
+    const fetchImpl: typeof fetch = async (input, init) => {
+      const url = String(input);
+      if (url.startsWith(`${GARMIN_SSO}/mobile/sso`)) return new Response('ok', { status: 200 });
+      if (url.includes('/mobile/api/login')) return Response.json({ responseStatus: { type: 'MFA_REQUIRED' }, customerMfaInfo: { mfaLastMethodUsed: 'email' } });
+      if (url.includes('/mfa/verifyCode')) return Response.json({ responseStatus: { type: 'SUCCESSFUL' }, serviceTicketId: 'ticket-2' });
+      if (url === GARMIN_DI_TOKEN_URL) return Response.json({ access_token: jwt(Math.floor(Date.now() / 1000) + 7200), refresh_token: 'refresh-2' });
+      if (url.startsWith(GARMIN_API)) return Response.json([]);
+      return new Response('missing', { status: 404, statusText: String(init?.method ?? '') });
+    };
+    const synced = await handleSyncRequest(authed('/sync', { method: 'POST', body: JSON.stringify({ since: '2026-11-30' }) }), store, secrets, fetchImpl);
+    const body = (await synced.json()) as { garmin: { needsCode: boolean; lastError: string | null } };
+    expect(body.garmin.needsCode).toBe(true);
+    expect(body.garmin.lastError).toMatch(/verification code/);
+    const coded = await handleSyncRequest(authed('/garmin/code', { method: 'POST', body: JSON.stringify({ code: '123456' }) }), store, secrets, fetchImpl);
+    expect(coded.status).toBe(200);
+    expect((await store.getToken('garmin'))?.accessToken).toContain('aaa.');
+    expect(await store.getMfa()).toBeNull();
+  });
+
+  it('rejects a bad WHOOP webhook signature', async () => {
+    const raw = JSON.stringify({ id: 'sleep-1', type: 'sleep.updated' });
+    const timestamp = '1700000000000';
+    expect(await whoopSignatureValid(secrets.whoopWebhookSecret, timestamp, raw, 'nope')).toBe(false);
+    const denied = await handleSyncRequest(request('/whoop/webhook', { method: 'POST', body: raw, headers: { 'X-WHOOP-Signature': 'nope', 'X-WHOOP-Signature-Timestamp': timestamp } }), createMemorySyncStore(), secrets);
+    expect(denied.status).toBe(403);
+  });
+});

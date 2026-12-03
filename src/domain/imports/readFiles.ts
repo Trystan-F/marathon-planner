@@ -25,7 +25,7 @@ export const garminLiveAdapter: ActivitySourceAdapter = {
   id: 'garmin-live',
   label: 'Garmin Connect live',
   async pull() {
-    return { activities: [], warnings: ['Live Garmin sync is not built. Import a CSV or FIT file.'] };
+    return { activities: [], warnings: ['Garmin sync runs in the worker. Import a CSV or FIT file if it is unavailable.'] };
   },
 };
 
@@ -33,15 +33,7 @@ export const whoopLiveAdapter: ActivitySourceAdapter = {
   id: 'whoop-live',
   label: 'WHOOP live',
   async pull() {
-    return { activities: [], warnings: ['Live WHOOP sync is not built. Import the CSV export.'] };
-  },
-};
-
-export const stravaLiveAdapter: ActivitySourceAdapter = {
-  id: 'strava-live',
-  label: 'Strava live',
-  async pull() {
-    return { activities: [], warnings: ['Live Strava sync is not built.'] };
+    return { activities: [], warnings: ['WHOOP sync runs in the worker. Import the CSV export if it is unavailable.'] };
   },
 };
 
@@ -50,7 +42,6 @@ export const sourceAdapters: readonly ActivitySourceAdapter[] = [
   whoopFileAdapter,
   garminLiveAdapter,
   whoopLiveAdapter,
-  stravaLiveAdapter,
 ];
 
 export async function readImportFiles(files: readonly ImportFile[], idFor?: (key: string) => string): Promise<ImportResult> {
