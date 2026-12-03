@@ -36,7 +36,11 @@ function current(name: string): 'page' | undefined {
     </nav>
     <main id="content" class="main">
       <p v-if="planner.persistError" class="banner banner-warn" role="status">{{ planner.persistError }}</p>
-      <RouterView />
+      <RouterView v-slot="{ Component }">
+        <Transition name="rise" mode="out-in">
+          <component :is="Component" />
+        </Transition>
+      </RouterView>
     </main>
   </div>
 </template>

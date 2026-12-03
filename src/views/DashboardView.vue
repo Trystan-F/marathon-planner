@@ -2,7 +2,8 @@
 import { computed } from 'vue';
 import { RouterLink } from 'vue-router';
 import ProposalCard from '../components/ProposalCard.vue';
-import { daysBetween } from '../domain/dates';
+import ScoreRing from '../components/ScoreRing.vue';
+import { addDays, daysBetween } from '../domain/dates';
 import { estimatedSessionSeconds } from '../domain/completion';
 import { formatDuration, formatKm, formatPace, formatUkShort, weekdayShort } from '../domain/format';
 import { RUN_LABEL } from '../domain/labels';
@@ -37,6 +38,36 @@ const goalPace = computed(() => {
   const pace = paceSecondsPerKm(planner.data.race.primaryGoalSeconds, planner.data.race.distanceMetres);
   return pace == null ? '—' : `${formatPace(pace)}/km`;
 });
+const recovery = computed(() => {
+  const latest = planner.data.activities
+    .filter((item) => item.recoveryPct != null)
+    .sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0))[0];
+  return latest?.recoveryPct ?? null;
+});
+
+function recoveryTone(value: number | null): 'green' | 'yellow' | 'red' | 'muted' {
+  if (value == null) return 'muted';
+  if (value >= 67) return 'green';
+  if (value >= 34) return 'yellow';
+  return 'red';
+}
+
+const weekPercent = computed(() => {
+  const current = summary.value;
+  if (!current || current.plannedMetres <= 0) return null;
+  return Math.round(Math.min(100, (current.actualRunningMetres / current.plannedMetres) * 100));
+});
+
+const weekLoad = computed(() => {
+  const start = activeWeek.value?.weekStart;
+  if (!start) return null;
+  const end = addDays(start, 6);
+  const total = planner.data.activities
+    .filter((item) => item.date >= start && item.date <= end)
+    .reduce((sum, item) => sum + (item.trainingLoad ?? item.strain ?? 0), 0);
+  return total > 0 ? Math.round(total) : null;
+});
+
 const waiting = computed(() => {
   const session = upcoming.value;
   if (!session) return [];
@@ -61,6 +92,18 @@ const waiting = computed(() => {
       @apply="planner.apply(proposal)"
       @dismiss="planner.dismiss(proposal.id)"
     />
+
+    <section class="scores" aria-label="Scores">
+      <RouterLink class="score-link" :to="{ name: 'stats', query: { focus: 'recovery' } }" :aria-label="recovery == null ? 'Recovery not imported' : `Recovery ${Math.round(recovery)} percent`">
+        <ScoreRing label="Recovery" :value="recovery == null ? '—' : String(Math.round(recovery))" :percent="recovery" :tone="recoveryTone(recovery)" />
+      </RouterLink>
+      <RouterLink class="score-link" :to="{ name: 'stats', query: { focus: 'week' } }" :aria-label="weekPercent == null ? 'Week progress unavailable' : `Week ${weekPercent} percent of plan`">
+        <ScoreRing label="Week" :value="weekPercent == null ? '—' : `${weekPercent}`" :percent="weekPercent" tone="blue" />
+      </RouterLink>
+      <RouterLink class="score-link" :to="{ name: 'stats', query: { focus: 'load' } }" :aria-label="weekLoad == null ? 'Training load not imported' : `Training load ${weekLoad}`">
+        <ScoreRing label="Load" :value="weekLoad == null ? '—' : String(weekLoad)" :percent="weekLoad == null ? null : Math.min(100, weekLoad)" tone="blue" />
+      </RouterLink>
+    </section>
 
     <section v-if="upcoming" class="card stack">
       <p class="kicker">Next run</p>
@@ -91,21 +134,21 @@ const waiting = computed(() => {
     </section>
 
     <section class="tiles">
-      <article class="card tile">
-        <p class="kicker">Race</p>
-        <p class="stat-sm">{{ days >= 0 ? days : 0 }}</p>
-        <p class="fine">days · {{ goalPace }}</p>
-      </article>
-      <article v-if="summary" class="card tile">
-        <p class="kicker">This week</p>
-        <p class="stat-sm">{{ formatKm(summary.actualRunningMetres) }}<span class="fine"> / {{ formatKm(summary.plannedMetres) }} km</span></p>
-        <p class="fine">{{ summary.completedRunCount }}/{{ summary.targetRuns }} runs</p>
-      </article>
-      <article class="card tile">
-        <p class="kicker">Goal</p>
-        <p class="stat-sm">{{ formatDuration(planner.data.race.primaryGoalSeconds) }}</p>
-        <p class="fine">{{ planner.data.race.name }}</p>
-      </article>
+      <RouterLink class="card trend" :to="{ name: 'stats', query: { focus: 'recovery' } }">
+        <p class="kicker">Recovery</p>
+        <p class="stat-sm">{{ recovery == null ? '—' : Math.round(recovery) }}</p>
+        <p class="fine">{{ recovery == null ? 'Import WHOOP to score it' : recoveryTone(recovery) === 'green' ? 'In a good band' : recoveryTone(recovery) === 'yellow' ? 'Middle band' : 'Low band' }}</p>
+      </RouterLink>
+      <RouterLink class="card trend" :to="{ name: 'stats', query: { focus: 'week' } }">
+        <p class="kicker">Week</p>
+        <p class="stat-sm">{{ summary ? formatKm(summary.actualRunningMetres) : '—' }}</p>
+        <p class="fine">{{ summary ? `of ${formatKm(summary.plannedMetres)} km planned` : 'No week open' }}</p>
+      </RouterLink>
+      <RouterLink class="card trend" :to="{ name: 'stats', query: { focus: 'load' } }">
+        <p class="kicker">Load</p>
+        <p class="stat-sm">{{ weekLoad ?? '—' }}</p>
+        <p class="fine">{{ days >= 0 ? days : 0 }} days · {{ goalPace }}</p>
+      </RouterLink>
     </section>
 
     <RouterLink class="btn btn-ghost" :to="{ name: 'calendar' }">Open the week</RouterLink>
