@@ -56,7 +56,8 @@ src/components/ Shell, workout steps, suggestions, mileage chart.
 - **Dates** are `YYYY-MM-DD` calendar dates. Week arithmetic uses UTC date parts so a race day does not shift across timezones. “Today” is the Europe/London calendar date. Weeks start on Monday.
 - **Distances** are metres, **durations** are seconds, **paces** are seconds per kilometre. The marathon pace uses 42.195 km, not 42 km.
 - **The seed plan** is 15 weeks from 30 November 2026 through 8 March 2027. The marathon is a single session on Sunday 14 March 2027. It is a conditional baseline: the adaptation engine may hold or shorten, and it never increases a distance on its own.
-- **Suggestions** come from `evaluate()` in `src/domain/adapt.ts`. Safety and injury rules outrank scheduling. Each suggestion lists the reason, the sessions that would change, the ones that would not, and the projected mileage. Applying one writes a change record. Undo restores future sessions and does not edit logs.
+- **Suggestions** come from `evaluate()` in `src/domain/adapt.ts`. Safety and injury rules outrank scheduling. A red WHOOP recovery, a low HRV week, or a poor night can propose an easier quality or long run today or tomorrow. Nothing is applied until you confirm it. Each suggestion lists the reason, the sessions that would change, the ones that would not, and the projected mileage. Applying one writes a change record. Undo restores future sessions and does not edit logs.
+- **Fitness and fatigue** on Stats use Garmin Training Load only (42-day fitness, 7-day fatigue, form = fitness − fatigue). WHOOP strain on a day with no Garmin load is labelled and left out of those averages. The race estimate is a Riegel projection from a recent effort, plus a coarse reading of Garmin VO2 max when a run has one. Neither number is a promised finishing time.
 - **Workouts** are ordered steps, including repeat groups. A timed recovery is labelled as an estimated distance. `omitFinalRecovery` means the recovery is between reps only.
 - **Fuel** estimates use duration (or an easy-pace estimate), a carbohydrate target and the grams in one gel. Empty or invalid numbers do not produce `NaN` or `Infinity`.
 - **Persistence** is schema version 1. Export is JSON for a full backup and CSV for workout summaries. Import validates the document before replacing local data.
@@ -78,6 +79,7 @@ src/components/ Shell, workout steps, suggestions, mileage chart.
 - The activities CSV does not include splits. Splits come from a FIT file or from the Garmin activity when sync can read them. Garmin often downloads a FIT inside a zip; unzip it first.
 - Sync runs on the worker every six hours. The phone also syncs when you open it, pull down on Stats, or tap Sync now. WHOOP can also push a webhook. A run is not written onto the plan until you confirm it.
 - File import remains available if sync is down.
+- Insights (recovery nudges, fitness/fatigue, race estimate) use the Garmin and WHOOP rows already stored on the phone. No worker redeploy and no new database migration.
 - Fuel, pace and readiness notes are planning reminders, not medical, dietetic or coaching clearance.
 - Heart rate is whatever the file, Garmin, WHOOP or you recorded. It is not interpreted as rhythm, safety or a fitness ceiling. Garmin is only worn for runs, so recovery, HRV, resting heart rate, sleep and daily strain come from WHOOP.
 - Drag-and-drop moving works with a mouse. On a phone, use the date field on the session.

@@ -255,6 +255,7 @@ export type ProposalRule =
   | 'availability'
   | 'long-run'
   | 'intensity'
+  | 'recovery'
   | 'taper'
   | 'goal';
 

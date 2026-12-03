@@ -1,6 +1,8 @@
 import { addDays, isWithin, weekStartMonday, weekdayIndex } from './dates';
 import { formatKm } from './format';
+import type { StoredActivity } from './imports/activity';
 import { INJURY_STOP_MESSAGE, RUN_LABEL, safetyCopy } from './labels';
+import { recoverySignal } from './recoverySignal';
 import type {
   AppData,
   LocalDate,
@@ -29,6 +31,7 @@ export type EngineInput = {
   overrides: AppData['overrides'];
   crossTraining: AppData['crossTraining'];
   checkIns: AppData['checkIns'];
+  activities: readonly StoredActivity[];
 };
 
 export function toEngineInput(data: AppData, today: LocalDate): EngineInput {
@@ -43,12 +46,14 @@ export function toEngineInput(data: AppData, today: LocalDate): EngineInput {
     overrides: data.overrides,
     crossTraining: data.crossTraining,
     checkIns: Array.isArray(data.checkIns) ? data.checkIns : [],
+    activities: Array.isArray(data.activities) ? data.activities : [],
   };
 }
 
 const STRENUOUS: ReadonlySet<RunType> = new Set(['steady', 'threshold', 'marathon-pace', 'intervals', 'long', 'race']);
 const QUALITY: ReadonlySet<RunType> = new Set(['threshold', 'marathon-pace', 'intervals']);
 const DEMANDING: ReadonlySet<RunType> = new Set(['steady', 'threshold', 'marathon-pace', 'intervals']);
+const RECOVERY_TARGETS: ReadonlySet<RunType> = new Set(['steady', 'threshold', 'marathon-pace', 'intervals', 'long']);
 
 export type ActiveFlags = { symptoms: Symptom[]; level: 'emergency' | 'urgent'; message: string };
 
@@ -315,7 +320,9 @@ export function evaluate(input: EngineInput): Proposal[] {
     if (intensity) proposals.push(intensity);
     const friday = fridayProposal(input, future);
     if (friday) proposals.push(friday);
-    const longRun = longRunProposal(input);
+    const recovery = recoveryProposal(input, future, claimed(proposals));
+    if (recovery) proposals.push(recovery);
+    const longRun = longRunProposal(input, claimed([...proposals, ...(recovery ? [recovery] : [])]));
     if (longRun) proposals.push(longRun);
   }
 
@@ -529,10 +536,45 @@ function fridayProposal(input: EngineInput, future: PlannedSession[]): Proposal 
   });
 }
 
-function longRunProposal(input: EngineInput): Proposal | null {
+function claimed(proposals: readonly Proposal[]): Set<string> {
+  return new Set(proposals.flatMap((item) => item.changes.map((change) => change.sessionId)));
+}
+
+function recoveryProposal(input: EngineInput, future: PlannedSession[], taken: ReadonlySet<string>): Proposal | null {
+  const signal = recoverySignal(input.activities, input.today);
+  if (!signal) return null;
+  const tomorrow = addDays(input.today, 1);
+  const changes: SessionChange[] = [];
+  for (const session of future) {
+    if (taken.has(session.id)) continue;
+    if (session.date !== input.today && session.date !== tomorrow) continue;
+    if (!RECOVERY_TARGETS.has(session.type) || session.type === 'race') continue;
+    const taper = phaseOf(input, session) === 'taper' || phaseOf(input, session) === 'race';
+    const metres = session.type === 'long' ? Math.min(session.plannedMetres ?? shorten(session), shorten(session)) : shorten(session);
+    const note = taper
+      ? `${signal.reason} Taper stays downward: this is shorter, and the missed distance is not added later.`
+      : `${signal.reason} It becomes easier on the same day. It is not moved onto the day before a long run, and nothing is added to catch up.`;
+    const after = easyReplacement(session, metres, session.type === 'long' ? 'long' : 'easy', note, input);
+    after.date = session.date;
+    const next = change(session, after);
+    if (next) changes.push(next);
+  }
+  return proposal({
+    id: `recovery:${signal.key}:${changes.map((item) => item.sessionId).join(',')}`,
+    rule: 'recovery',
+    title: 'Ease today or tomorrow',
+    reason: signal.reason,
+    needsMedicalConfirmation: false,
+    changes,
+    sessions: input.sessions,
+    today: input.today,
+  });
+}
+
+function longRunProposal(input: EngineInput, taken: ReadonlySet<string> = new Set()): Proposal | null {
   const tolerated = lastToleratedLongRun(input);
   const next = nextAdjustableLongRun(input);
-  if (!tolerated || !next) return null;
+  if (!tolerated || !next || taken.has(next.id)) return null;
   const planned = next.plannedMetres ?? 0;
   const last = mostRecentLongLog(input);
   const rpeHigh = Boolean(last && (last.rpe ?? 0) >= 8);
