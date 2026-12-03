@@ -1,7 +1,7 @@
 import type { LocalDate, PlannedSession, RunLog, SessionStatus } from '../types';
 
 /** Where a row came from. Live ids are reserved for a later sync. */
-export type ActivitySourceId = 'garmin-file' | 'whoop-file' | 'garmin-live' | 'whoop-live' | 'strava-live';
+export type ActivitySourceId = 'garmin-file' | 'whoop-file' | 'garmin-live' | 'whoop-live';
 
 export type ActivityOrigin = 'garmin' | 'whoop' | 'strava';
 
@@ -20,11 +20,13 @@ export type StoredActivity = {
   id: string;
   /** Stable across re-imports of the same export. */
   dedupeKey: string;
-  /** Other keys for the same run, such as a Strava id and a Garmin file of that run. */
+  /** Other keys for the same run, such as a WHOOP workout merged into a Garmin run. */
   aliasKeys?: string[];
   source: ActivityOrigin;
   kind: ActivityKind;
   date: LocalDate;
+  /** UTC start, when the export includes one. Used to match a WHOOP workout to a Garmin run. */
+  startedAt?: string;
   name: string;
   sport: string;
   distanceMetres?: number;
@@ -36,6 +38,8 @@ export type StoredActivity = {
   elevationGainMetres?: number;
   trainingEffect?: number;
   trainingLoad?: number;
+  /** From a Garmin run, when the activity includes one. Not a daily wellness score. */
+  vo2Max?: number;
   recoveryPct?: number;
   hrvMs?: number;
   restingHr?: number;
@@ -57,7 +61,7 @@ export type ImportResult = {
 };
 
 /**
- * File import today. `pull` is the slot a live Garmin, WHOOP or Strava sync would use.
+ * File import, plus a slot for the worker sync.
  * Nothing in the app calls `pull`.
  */
 export interface ActivitySourceAdapter {

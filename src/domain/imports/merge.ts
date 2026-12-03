@@ -7,7 +7,7 @@ export type MergeCounts = {
   skipped: number;
 };
 
-/** Same calendar day and nearly the same distance and time. A Strava run and a Garmin file of it count once. */
+/** Same calendar day and nearly the same distance and time. A Garmin file and a synced Garmin run count once. */
 export function sameRun(a: StoredActivity, b: StoredActivity): boolean {
   if (!isRun(a) || !isRun(b) || a.date !== b.date) return false;
   const left = a.distanceMetres;
@@ -35,9 +35,25 @@ export function mergeActivities(existing: readonly StoredActivity[], incoming: r
   let updated = 0;
   let skipped = 0;
   for (const next of incoming) {
+    const paired = pairWhoopWithGarmin(activities, next);
+    if (paired != null) {
+      const current = activities[paired.index];
+      if (!current) continue;
+      const merged = paired.mode === 'strain' ? addWhoopStrain(current, next) : promoteGarmin(current, next);
+      if (sameActivity(current, merged)) {
+        skipped += 1;
+        continue;
+      }
+      activities[paired.index] = merged;
+      remember(index, merged, paired.index);
+      updated += 1;
+      continue;
+    }
     const at = findMatch(activities, index, next);
     if (at == null) {
-      const copy = { ...next, splits: next.splits ? next.splits.map((split) => ({ ...split })) : undefined, aliasKeys: next.aliasKeys ? [...next.aliasKeys] : undefined };
+      const copy: StoredActivity = { ...next, splits: next.splits ? next.splits.map((split) => ({ ...split })) : undefined };
+      if (next.aliasKeys) copy.aliasKeys = [...next.aliasKeys];
+      if (copy.source === 'whoop' && copy.kind === 'run' && !copy.name.startsWith('WHOOP')) copy.name = `WHOOP · ${copy.name}`;
       activities.push(copy);
       remember(index, copy, activities.length - 1);
       added += 1;
@@ -55,6 +71,51 @@ export function mergeActivities(existing: readonly StoredActivity[], incoming: r
     updated += 1;
   }
   return { activities, added, updated, skipped };
+}
+
+function pairWhoopWithGarmin(activities: readonly StoredActivity[], next: StoredActivity): { index: number; mode: 'strain' | 'promote' } | null {
+  if (next.kind !== 'run') return null;
+  if (next.source === 'whoop') {
+    const index = activities.findIndex((item) => item.source === 'garmin' && item.kind === 'run' && runsMatch(item, next));
+    return index >= 0 ? { index, mode: 'strain' } : null;
+  }
+  if (next.source === 'garmin') {
+    const index = activities.findIndex((item) => item.source === 'whoop' && item.kind === 'run' && runsMatch(item, next));
+    return index >= 0 ? { index, mode: 'promote' } : null;
+  }
+  return null;
+}
+
+/** Overlapping start and a similar duration, or the same day and distance when a start time is missing. */
+export function runsMatch(a: StoredActivity, b: StoredActivity): boolean {
+  if (a.startedAt && b.startedAt && a.durationSeconds != null && b.durationSeconds != null) {
+    const startA = Date.parse(a.startedAt);
+    const startB = Date.parse(b.startedAt);
+    if (Number.isFinite(startA) && Number.isFinite(startB)) {
+      const endA = startA + a.durationSeconds * 1000;
+      const endB = startB + b.durationSeconds * 1000;
+      const overlaps = startA < endB && startB < endA;
+      const limit = Math.max(180, Math.min(a.durationSeconds, b.durationSeconds) * 0.25);
+      return overlaps && Math.abs(a.durationSeconds - b.durationSeconds) <= limit;
+    }
+  }
+  return sameRun(a, b);
+}
+
+function addWhoopStrain(garmin: StoredActivity, whoop: StoredActivity): StoredActivity {
+  const aliases = new Set([...(garmin.aliasKeys ?? []), whoop.dedupeKey]);
+  const merged: StoredActivity = { ...garmin, aliasKeys: [...aliases] };
+  if (whoop.strain != null) merged.strain = whoop.strain;
+  return merged;
+}
+
+function promoteGarmin(whoop: StoredActivity, garmin: StoredActivity): StoredActivity {
+  const merged: StoredActivity = { ...garmin, splits: garmin.splits ? garmin.splits.map((split) => ({ ...split })) : undefined };
+  if (merged.strain == null && whoop.strain != null) merged.strain = whoop.strain;
+  const aliases = new Set([...(whoop.aliasKeys ?? []), ...(garmin.aliasKeys ?? []), whoop.dedupeKey]);
+  aliases.delete(merged.dedupeKey);
+  if (aliases.size > 0) merged.aliasKeys = [...aliases];
+  return merged;
 }
 
 function findMatch(activities: readonly StoredActivity[], index: Map<string, number>, next: StoredActivity): number | null {

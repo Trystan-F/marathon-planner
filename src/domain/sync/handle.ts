@@ -1,4 +1,4 @@
-import { syncOneStrava, syncStrava, syncWhoop, syncWhoopResource, exchangeStravaCode, exchangeWhoopCode, stravaAuthorizeUrl, whoopAuthorizeUrl, type FetchLike, type ProviderSecrets } from './providers';
+import { syncGarmin, syncWhoop, syncWhoopResource, exchangeWhoopCode, whoopAuthorizeUrl, finishGarminMfa, type FetchLike, type ProviderSecrets } from './providers';
 import type { Provider, SyncStore } from './store';
 
 export const ALLOWED_ORIGIN = 'https://trystan-f.github.io';
@@ -6,149 +6,146 @@ const APP_RETURN = 'https://trystan-f.github.io/marathon-planner/#/settings';
 
 export type SyncSecrets = ProviderSecrets & {
   accessToken: string;
-  stravaVerifyToken: string;
   whoopWebhookSecret: string;
 };
 
-export async function handleSyncRequest(request: Request, store: SyncStore, secrets: SyncSecrets, fetchImpl: FetchLike = fetch): Promise<Response> {
+export async function handleSyncRequest(request: Request, store: SyncStore, secrets: SyncSecrets, fetchImpl: FetchLike = fetch, loginDelayMs = 0): Promise<Response> {
   const url = new URL(request.url);
   if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: corsHeaders(request) });
-
-  if (url.pathname === '/strava/webhook' && request.method === 'GET') return stravaHandshake(url, secrets);
-  if (url.pathname === '/strava/webhook' && request.method === 'POST') return stravaEvent(request, store, secrets, fetchImpl);
   if (url.pathname === '/whoop/webhook' && request.method === 'POST') return whoopEvent(request, store, secrets, fetchImpl);
-
-  if (url.pathname === '/oauth/strava/callback' && request.method === 'GET') {
-    return oauthCallback('strava', url, store, secrets, fetchImpl);
-  }
-  if (url.pathname === '/oauth/whoop/callback' && request.method === 'GET') {
-    return oauthCallback('whoop', url, store, secrets, fetchImpl);
-  }
-
-  if (!authorized(request, secrets.accessToken)) {
-    return json({ error: 'Unauthorized.' }, 401, request);
-  }
-
-  if (url.pathname === '/oauth/strava/start' && request.method === 'POST') return startOauth('strava', url, store, secrets, request);
-  if (url.pathname === '/oauth/whoop/start' && request.method === 'POST') return startOauth('whoop', url, store, secrets, request);
-  if (url.pathname === '/status' && request.method === 'GET') return status(store, request);
+  if (url.pathname === '/oauth/whoop/callback' && request.method === 'GET') return whoopCallback(url, store, secrets, fetchImpl);
+  if (!authorized(request, secrets.accessToken)) return json({ error: 'Unauthorized.' }, 401, request);
+  if (url.pathname === '/oauth/whoop/start' && request.method === 'POST') return startWhoop(url, store, secrets, request);
+  if (url.pathname === '/garmin/code' && request.method === 'POST') return garminCode(request, store, fetchImpl);
+  if (url.pathname === '/status' && request.method === 'GET') return status(store, secrets, request);
   if (url.pathname === '/disconnect' && request.method === 'POST') return disconnect(request, store);
-  if (url.pathname === '/sync' && request.method === 'POST') return sync(request, store, secrets, fetchImpl);
+  if (url.pathname === '/sync' && request.method === 'POST') return sync(request, store, secrets, fetchImpl, loginDelayMs);
   if (url.pathname === '/activities' && request.method === 'GET') {
-    const since = url.searchParams.get('since');
-    const activities = await store.listActivities(since);
-    const removedKeys = await store.listRemovals();
-    return json({ activities, removedKeys }, 200, request);
+    return json({ activities: await store.listActivities(url.searchParams.get('since')), removedKeys: await store.listRemovals() }, 200, request);
   }
   return json({ error: 'Not found.' }, 404, request);
 }
 
 export async function syncAll(store: SyncStore, secrets: SyncSecrets, fetchImpl: FetchLike, since: string): Promise<void> {
-  if (await store.getToken('strava')) await syncStrava(store, fetchImpl, secrets, since);
-  if (await store.getToken('whoop')) await syncWhoop(store, fetchImpl, secrets, since);
+  await runSync(store, secrets, fetchImpl, since, 2000);
 }
 
-async function startOauth(provider: Provider, url: URL, store: SyncStore, secrets: SyncSecrets, request: Request): Promise<Response> {
-  const clientId = provider === 'strava' ? secrets.stravaClientId : secrets.whoopClientId;
-  if (!clientId) return json({ error: `${provider} is not configured on the worker.` }, 503, request);
+async function startWhoop(url: URL, store: SyncStore, secrets: SyncSecrets, request: Request): Promise<Response> {
+  if (!secrets.whoopClientId) return json({ error: 'WHOOP is not configured on the worker.' }, 503, request);
   const state = randomState();
-  await store.putState(state, provider);
-  const redirectUri = `${url.origin}/oauth/${provider}/callback`;
-  const authorizeUrl = provider === 'strava' ? stravaAuthorizeUrl(clientId, redirectUri, state) : whoopAuthorizeUrl(clientId, redirectUri, state);
+  await store.putState(state, 'whoop');
+  const authorizeUrl = whoopAuthorizeUrl(secrets.whoopClientId, `${url.origin}/oauth/whoop/callback`, state);
   return json({ authorizeUrl }, 200, request);
 }
 
-async function oauthCallback(provider: Provider, url: URL, store: SyncStore, secrets: SyncSecrets, fetchImpl: FetchLike): Promise<Response> {
+async function whoopCallback(url: URL, store: SyncStore, secrets: SyncSecrets, fetchImpl: FetchLike): Promise<Response> {
   const code = url.searchParams.get('code') ?? '';
   const state = url.searchParams.get('state') ?? '';
-  const expected = await store.takeState(state);
-  if (!code || expected !== provider) return Response.redirect(`${APP_RETURN}?connected=error`, 302);
+  if (!code || (await store.takeState(state)) !== 'whoop') return Response.redirect(`${APP_RETURN}?connected=error`, 302);
   try {
-    const redirectUri = `${url.origin}/oauth/${provider}/callback`;
-    const token = provider === 'strava' ? await exchangeStravaCode(fetchImpl, secrets, code) : await exchangeWhoopCode(fetchImpl, secrets, code, redirectUri);
-    await store.putToken(token);
+    await store.putToken(await exchangeWhoopCode(fetchImpl, secrets, code, `${url.origin}/oauth/whoop/callback`));
+    await store.putSyncState('whoop', { ...(await store.getSyncState('whoop')), lastError: null, needsCode: false });
   } catch {
     return Response.redirect(`${APP_RETURN}?connected=error`, 302);
   }
-  return Response.redirect(`${APP_RETURN}?connected=${provider}`, 302);
+  return Response.redirect(`${APP_RETURN}?connected=whoop`, 302);
 }
 
-async function status(store: SyncStore, request: Request): Promise<Response> {
-  const strava = await store.getToken('strava');
-  const whoop = await store.getToken('whoop');
+async function garminCode(request: Request, store: SyncStore, fetchImpl: FetchLike): Promise<Response> {
+  const body = (await request.json().catch(() => null)) as { code?: string } | null;
+  const code = body?.code?.trim() ?? '';
+  if (!code) return json({ error: 'Enter the Garmin verification code.' }, 400, request);
+  try {
+    await finishGarminMfa(store, fetchImpl, code);
+    const previous = await store.getSyncState('garmin');
+    await store.putSyncState('garmin', { lastSyncedAt: previous.lastSyncedAt, lastError: null, needsCode: false });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'Garmin did not accept that code.';
+    const previous = await store.getSyncState('garmin');
+    await store.putSyncState('garmin', { lastSyncedAt: previous.lastSyncedAt, lastError: message, needsCode: true });
+    return json({ error: message }, 400, request);
+  }
+  return json({ ok: true }, 200, request);
+}
+
+async function status(store: SyncStore, secrets: SyncSecrets, request: Request): Promise<Response> {
+  const garmin = await store.getSyncState('garmin');
+  const whoopToken = await store.getToken('whoop');
+  const whoop = await store.getSyncState('whoop');
   return json({
-    strava: { connected: strava != null, lastSyncedAt: await store.cursor('strava'), athleteId: strava?.athleteId ?? null },
-    whoop: { connected: whoop != null, lastSyncedAt: await store.cursor('whoop') },
+    garmin: {
+      configured: secrets.garminEmail.length > 0 && secrets.garminPassword.length > 0,
+      connected: (await store.getToken('garmin')) != null,
+      needsCode: garmin.needsCode || (await store.getMfa()) != null,
+      lastSyncedAt: garmin.lastSyncedAt,
+      lastError: garmin.lastError,
+    },
+    whoop: { connected: whoopToken != null, lastSyncedAt: whoop.lastSyncedAt, lastError: whoop.lastError },
   }, 200, request);
 }
 
 async function disconnect(request: Request, store: SyncStore): Promise<Response> {
   const body = (await request.json().catch(() => null)) as { provider?: Provider } | null;
-  const provider = body?.provider;
-  if (provider !== 'strava' && provider !== 'whoop') return json({ error: 'Unknown provider.' }, 400, request);
-  await store.deleteToken(provider);
-  await store.deleteProviderActivities(provider);
+  if (body?.provider !== 'garmin' && body?.provider !== 'whoop') return json({ error: 'Unknown provider.' }, 400, request);
+  await store.deleteToken(body.provider);
+  if (body.provider === 'garmin') await store.putMfa(null);
+  const previous = await store.getSyncState(body.provider);
+  await store.putSyncState(body.provider, { ...previous, needsCode: false, lastError: null });
   return json({ ok: true }, 200, request);
 }
 
-async function sync(request: Request, store: SyncStore, secrets: SyncSecrets, fetchImpl: FetchLike): Promise<Response> {
+async function sync(request: Request, store: SyncStore, secrets: SyncSecrets, fetchImpl: FetchLike, loginDelayMs: number): Promise<Response> {
   const body = (await request.json().catch(() => null)) as { since?: string } | null;
   const since = body?.since && /^\d{4}-\d{2}-\d{2}$/.test(body.since) ? body.since : sixMonthsAgo();
+  const warnings = await runSync(store, secrets, fetchImpl, since, loginDelayMs);
+  const garmin = await store.getSyncState('garmin');
+  return json({
+    activities: await store.listActivities(since),
+    removedKeys: await store.listRemovals(),
+    warnings,
+    syncedAt: new Date().toISOString(),
+    garmin: { lastSyncedAt: garmin.lastSyncedAt, lastError: garmin.lastError, needsCode: garmin.needsCode },
+  }, 200, request);
+}
+
+async function runSync(store: SyncStore, secrets: SyncSecrets, fetchImpl: FetchLike, since: string, loginDelayMs: number): Promise<string[]> {
   const warnings: string[] = [];
-  if (await store.getToken('strava')) {
-    const result = await syncStrava(store, fetchImpl, secrets, since);
+  try {
+    const result = await syncGarmin(store, fetchImpl, secrets, since, loginDelayMs);
     warnings.push(...result.warnings);
+    await store.putSyncState('garmin', { lastSyncedAt: new Date().toISOString(), lastError: null, needsCode: false });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'Garmin sync failed.';
+    const previous = await store.getSyncState('garmin');
+    await store.putSyncState('garmin', { lastSyncedAt: previous.lastSyncedAt, lastError: message, needsCode: message.includes('verification code') });
+    warnings.push(message);
   }
   if (await store.getToken('whoop')) {
-    const result = await syncWhoop(store, fetchImpl, secrets, since);
-    warnings.push(...result.warnings);
-  }
-  const activities = await store.listActivities(since);
-  const removedKeys = await store.listRemovals();
-  return json({ activities, removedKeys, warnings, syncedAt: new Date().toISOString() }, 200, request);
-}
-
-function stravaHandshake(url: URL, secrets: SyncSecrets): Response {
-  const mode = url.searchParams.get('hub.mode');
-  const challenge = url.searchParams.get('hub.challenge');
-  const verify = url.searchParams.get('hub.verify_token');
-  if (mode === 'subscribe' && challenge && verify === secrets.stravaVerifyToken && secrets.stravaVerifyToken.length > 0) {
-    return Response.json({ 'hub.challenge': challenge });
-  }
-  return new Response('Forbidden', { status: 403 });
-}
-
-async function stravaEvent(request: Request, store: SyncStore, secrets: SyncSecrets, fetchImpl: FetchLike): Promise<Response> {
-  const event = (await request.json().catch(() => null)) as { object_type?: string; aspect_type?: string; object_id?: number; subscription_id?: number } | null;
-  if (event?.object_type === 'activity' && event.object_id != null) {
-    if (event.aspect_type === 'delete') {
-      const key = `strava:${event.object_id}`;
-      await store.deleteActivity(key);
-      await store.rememberRemoval(key);
-    } else {
-      await syncOneStrava(store, fetchImpl, secrets, event.object_id);
+    try {
+      const result = await syncWhoop(store, fetchImpl, secrets, since);
+      warnings.push(...result.warnings);
+      await store.putSyncState('whoop', { lastSyncedAt: new Date().toISOString(), lastError: null, needsCode: false });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'WHOOP sync failed.';
+      const previous = await store.getSyncState('whoop');
+      await store.putSyncState('whoop', { lastSyncedAt: previous.lastSyncedAt, lastError: message, needsCode: false });
+      warnings.push(message);
     }
   }
-  return new Response('ok', { status: 200 });
+  return warnings;
 }
 
 async function whoopEvent(request: Request, store: SyncStore, secrets: SyncSecrets, fetchImpl: FetchLike): Promise<Response> {
   const raw = await request.text();
   const signature = request.headers.get('X-WHOOP-Signature') ?? '';
   const timestamp = request.headers.get('X-WHOOP-Signature-Timestamp') ?? '';
-  if (!(await whoopSignatureValid(secrets.whoopWebhookSecret, timestamp, raw, signature))) {
-    return new Response('Forbidden', { status: 403 });
-  }
+  if (!(await whoopSignatureValid(secrets.whoopWebhookSecret, timestamp, raw, signature))) return new Response('Forbidden', { status: 403 });
   const event = JSON.parse(raw) as { id?: string | number; type?: string };
   const id = event.id != null ? String(event.id) : '';
   const type = event.type ?? '';
   if (!id) return new Response('ok', { status: 200 });
-  if (type === 'workout.deleted') {
-    const key = `whoop-api:workout:${id}`;
-    await store.deleteActivity(key);
-    await store.rememberRemoval(key);
-  } else if (type === 'sleep.deleted') {
-    const key = `whoop-api:sleep:${id}`;
+  if (type === 'workout.deleted' || type === 'sleep.deleted') {
+    const key = type.startsWith('workout') ? `whoop-api:workout:${id}` : `whoop-api:sleep:${id}`;
     await store.deleteActivity(key);
     await store.rememberRemoval(key);
   } else if (type === 'workout.updated') await syncWhoopResource(store, fetchImpl, secrets, 'workout', id);
@@ -159,9 +156,10 @@ async function whoopEvent(request: Request, store: SyncStore, secrets: SyncSecre
 export async function whoopSignatureValid(secret: string, timestamp: string, raw: string, signature: string): Promise<boolean> {
   if (!secret || !timestamp || !signature) return false;
   const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
-  const mac = await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(`${timestamp}${raw}`));
-  const expected = btoa(String.fromCharCode(...new Uint8Array(mac)));
-  return safeEqual(expected, signature);
+  const mac = new Uint8Array(await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(`${timestamp}${raw}`)));
+  let binary = '';
+  for (const byte of mac) binary += String.fromCharCode(byte);
+  return safeEqual(btoa(binary), signature);
 }
 
 function authorized(request: Request, secret: string): boolean {
@@ -190,9 +188,8 @@ function sixMonthsAgo(): string {
 
 function corsHeaders(request: Request): Headers {
   const headers = new Headers();
-  const origin = request.headers.get('Origin');
-  if (origin === ALLOWED_ORIGIN) {
-    headers.set('Access-Control-Allow-Origin', origin);
+  if (request.headers.get('Origin') === ALLOWED_ORIGIN) {
+    headers.set('Access-Control-Allow-Origin', ALLOWED_ORIGIN);
     headers.set('Vary', 'Origin');
     headers.set('Access-Control-Allow-Headers', 'Authorization, Content-Type');
     headers.set('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');

@@ -1,6 +1,7 @@
-import { handleSyncRequest, syncAll, type SyncSecrets } from '../../src/domain/sync/handle';
 import type { StoredActivity } from '../../src/domain/imports/activity';
-import type { Provider, SyncStore, TokenRow } from '../../src/domain/sync/store';
+import type { MfaPending } from '../../src/domain/sync/garminLogin';
+import { handleSyncRequest, syncAll, type SyncSecrets } from '../../src/domain/sync/handle';
+import type { Provider, SyncState, SyncStore, TokenRow } from '../../src/domain/sync/store';
 
 type D1Result<T> = { results?: T[] };
 
@@ -18,9 +19,8 @@ interface SyncDb {
 type Env = {
   SYNC_DB: SyncDb;
   ACCESS_TOKEN: string;
-  STRAVA_CLIENT_ID: string;
-  STRAVA_CLIENT_SECRET: string;
-  STRAVA_VERIFY_TOKEN: string;
+  GARMIN_EMAIL: string;
+  GARMIN_PASSWORD: string;
   WHOOP_CLIENT_ID: string;
   WHOOP_CLIENT_SECRET: string;
   WHOOP_WEBHOOK_SECRET: string;
@@ -29,9 +29,8 @@ type Env = {
 function secrets(env: Env): SyncSecrets {
   return {
     accessToken: env.ACCESS_TOKEN ?? '',
-    stravaClientId: env.STRAVA_CLIENT_ID ?? '',
-    stravaClientSecret: env.STRAVA_CLIENT_SECRET ?? '',
-    stravaVerifyToken: env.STRAVA_VERIFY_TOKEN ?? '',
+    garminEmail: env.GARMIN_EMAIL ?? '',
+    garminPassword: env.GARMIN_PASSWORD ?? '',
     whoopClientId: env.WHOOP_CLIENT_ID ?? '',
     whoopClientSecret: env.WHOOP_CLIENT_SECRET ?? '',
     whoopWebhookSecret: env.WHOOP_WEBHOOK_SECRET ?? '',
@@ -41,12 +40,12 @@ function secrets(env: Env): SyncSecrets {
 function d1Store(db: SyncDb): SyncStore {
   return {
     async getToken(provider) {
-      const row = await db.prepare('SELECT access_token, refresh_token, expires_at, athlete_id FROM tokens WHERE provider = ?').bind(provider).first<{ access_token: string; refresh_token: string; expires_at: number; athlete_id: string | null }>();
+      const row = await db.prepare('SELECT access_token, refresh_token, expires_at, athlete_id, client_id FROM tokens WHERE provider = ?').bind(provider).first<{ access_token: string; refresh_token: string; expires_at: number; athlete_id: string | null; client_id: string | null }>();
       if (!row) return null;
-      return { provider, accessToken: row.access_token, refreshToken: row.refresh_token, expiresAt: row.expires_at, athleteId: row.athlete_id };
+      return { provider, accessToken: row.access_token, refreshToken: row.refresh_token, expiresAt: row.expires_at, athleteId: row.athlete_id, clientId: row.client_id };
     },
     async putToken(row: TokenRow) {
-      await db.prepare('INSERT INTO tokens (provider, access_token, refresh_token, expires_at, athlete_id, updated_at) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(provider) DO UPDATE SET access_token = excluded.access_token, refresh_token = excluded.refresh_token, expires_at = excluded.expires_at, athlete_id = excluded.athlete_id, updated_at = excluded.updated_at').bind(row.provider, row.accessToken, row.refreshToken, row.expiresAt, row.athleteId, new Date().toISOString()).run();
+      await db.prepare('INSERT INTO tokens (provider, access_token, refresh_token, expires_at, athlete_id, client_id, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(provider) DO UPDATE SET access_token = excluded.access_token, refresh_token = excluded.refresh_token, expires_at = excluded.expires_at, athlete_id = excluded.athlete_id, client_id = excluded.client_id, updated_at = excluded.updated_at').bind(row.provider, row.accessToken, row.refreshToken, row.expiresAt, row.athleteId, row.clientId, new Date().toISOString()).run();
     },
     async deleteToken(provider) {
       await db.prepare('DELETE FROM tokens WHERE provider = ?').bind(provider).run();
@@ -82,12 +81,23 @@ function d1Store(db: SyncDb): SyncStore {
       await db.prepare('DELETE FROM oauth_states WHERE state = ?').bind(state).run();
       return row?.provider ?? null;
     },
-    async cursor(provider) {
-      const row = await db.prepare('SELECT synced_at FROM cursors WHERE provider = ?').bind(provider).first<{ synced_at: string }>();
-      return row?.synced_at ?? null;
+    async getSyncState(provider) {
+      const row = await db.prepare('SELECT synced_at, last_error, needs_code FROM sync_state WHERE provider = ?').bind(provider).first<{ synced_at: string | null; last_error: string | null; needs_code: number }>();
+      return { lastSyncedAt: row?.synced_at ?? null, lastError: row?.last_error ?? null, needsCode: row?.needs_code === 1 };
     },
-    async putCursor(provider, at) {
-      await db.prepare('INSERT INTO cursors (provider, synced_at) VALUES (?, ?) ON CONFLICT(provider) DO UPDATE SET synced_at = excluded.synced_at').bind(provider, at).run();
+    async putSyncState(provider, state: SyncState) {
+      await db.prepare('INSERT INTO sync_state (provider, synced_at, last_error, needs_code) VALUES (?, ?, ?, ?) ON CONFLICT(provider) DO UPDATE SET synced_at = excluded.synced_at, last_error = excluded.last_error, needs_code = excluded.needs_code').bind(provider, state.lastSyncedAt, state.lastError, state.needsCode ? 1 : 0).run();
+    },
+    async getMfa() {
+      const row = await db.prepare('SELECT payload FROM mfa WHERE provider = ?').bind('garmin').first<{ payload: string }>();
+      return row ? (JSON.parse(row.payload) as MfaPending) : null;
+    },
+    async putMfa(pending) {
+      if (!pending) {
+        await db.prepare('DELETE FROM mfa WHERE provider = ?').bind('garmin').run();
+        return;
+      }
+      await db.prepare('INSERT INTO mfa (provider, payload) VALUES (?, ?) ON CONFLICT(provider) DO UPDATE SET payload = excluded.payload').bind('garmin', JSON.stringify(pending)).run();
     },
   };
 }
@@ -100,7 +110,7 @@ function sinceSixMonths(): string {
 
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
-    return handleSyncRequest(request, d1Store(env.SYNC_DB), secrets(env));
+    return handleSyncRequest(request, d1Store(env.SYNC_DB), secrets(env), fetch, 2000);
   },
   async scheduled(_event: unknown, env: Env, ctx: { waitUntil(promise: Promise<unknown>): void }): Promise<void> {
     ctx.waitUntil(syncAll(d1Store(env.SYNC_DB), secrets(env), fetch, sinceSixMonths()));

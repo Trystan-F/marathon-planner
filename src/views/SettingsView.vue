@@ -168,7 +168,7 @@ function setGel(value: string): void {
     <header>
       <p class="kicker">Settings</p>
       <h1>On this device</h1>
-      <p class="lede">Body and training details stay in this browser. Strava and WHOOP, if you connect them, sync only through your own worker.</p>
+      <p class="lede">Body and training details stay in this browser. Garmin runs and WHOOP recovery sync only through your own worker.</p>
     </header>
     <ConnectionsCard />
     <p v-if="message" class="banner banner-info" role="status">{{ message }}</p>
@@ -316,7 +316,7 @@ function setGel(value: string): void {
 
     <section class="card stack">
       <h2>Delete everything on this device</h2>
-      <p class="fine">This removes the plan, logs and the worker address from this browser. It does not delete tokens stored on the worker. Disconnect Strava and WHOOP first if you want those removed there too.</p>
+      <p class="fine">This removes the plan, logs and the worker address from this browser. It does not delete the Garmin or WHOOP session stored on the worker.</p>
       <button v-if="!confirmDelete" type="button" class="btn btn-danger" @click="confirmDelete = true">Delete all local data</button>
       <div v-else class="cluster">
         <button type="button" class="btn btn-danger" @click="planner.resetAll()">Confirm delete</button>

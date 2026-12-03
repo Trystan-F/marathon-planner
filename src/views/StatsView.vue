@@ -93,7 +93,7 @@ async function onFiles(event: Event): Promise<void> {
     <header>
       <p class="kicker">Stats</p>
       <h1>Your data, on this phone</h1>
-      <p class="lede">Files stay on this phone. A connected Strava or WHOOP account syncs through your worker.</p>
+      <p class="lede">Files stay on this phone. Garmin runs and WHOOP recovery sync through your worker.</p>
       <button v-if="planner.data.sync.workerUrl" type="button" class="btn btn-ghost" :disabled="planner.syncing" @click="planner.syncConnections(true)">{{ planner.syncing ? 'Syncing…' : 'Sync now' }}</button>
       <p v-if="planner.syncMessage" class="fine" role="status">{{ planner.syncMessage }}</p>
     </header>
@@ -202,6 +202,7 @@ async function onFiles(event: Event): Promise<void> {
         <span>
           <strong>{{ activity.name }}</strong>
           <small> · {{ formatUkDate(activity.date) }}</small>
+          <small v-if="activity.source === 'whoop' && activity.kind === 'run'"> · WHOOP</small>
         </span>
         <span class="metric">{{ activity.distanceMetres != null ? formatKm(activity.distanceMetres) + ' km' : activity.kind }}</span>
       </RouterLink>

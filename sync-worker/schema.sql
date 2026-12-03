@@ -4,6 +4,7 @@ CREATE TABLE IF NOT EXISTS tokens (
   refresh_token TEXT NOT NULL,
   expires_at INTEGER NOT NULL,
   athlete_id TEXT,
+  client_id TEXT,
   updated_at TEXT NOT NULL
 );
 
@@ -14,9 +15,11 @@ CREATE TABLE IF NOT EXISTS activities (
   updated_at TEXT NOT NULL
 );
 
-CREATE TABLE IF NOT EXISTS cursors (
+CREATE TABLE IF NOT EXISTS sync_state (
   provider TEXT PRIMARY KEY,
-  synced_at TEXT NOT NULL
+  synced_at TEXT,
+  last_error TEXT,
+  needs_code INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE IF NOT EXISTS oauth_states (
@@ -28,4 +31,9 @@ CREATE TABLE IF NOT EXISTS oauth_states (
 CREATE TABLE IF NOT EXISTS removals (
   dedupe_key TEXT PRIMARY KEY,
   removed_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS mfa (
+  provider TEXT PRIMARY KEY,
+  payload TEXT NOT NULL
 );

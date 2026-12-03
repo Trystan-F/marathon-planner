@@ -47,7 +47,7 @@ Pages source is **GitHub Actions** (`.github/workflows/pages.yml`). You can star
 
 ```
 src/domain/     Pure planning code, file import, sync mapping and tests. No Vue.
-sync-worker/    Cloudflare Worker for Strava and WHOOP. Tokens stay there.
+sync-worker/    Cloudflare Worker for Garmin Connect and WHOOP. Tokens stay there.
 src/stores/     Pinia store. Loads and saves one AppData document.
 src/views/      Screens: setup, today, calendar, session, log, progress, stats, settings.
 src/components/ Shell, workout steps, suggestions, mileage chart.
@@ -74,12 +74,12 @@ src/components/ Shell, workout steps, suggestions, mileage chart.
 
 ## Known limitations
 
-- Workout copy is still plain text. Nothing is sent to a watch. There is no direct Garmin Connect API. Garmin runs arrive when Garmin is linked to Strava, or from a CSV or FIT file.
-- The activities CSV does not include splits. Splits come from a FIT file or from Strava laps. Garmin often downloads a FIT inside a zip; unzip it first.
-- Sync runs on the worker every six hours, and when Strava or WHOOP sends a webhook. The phone also syncs when you open it, pull down on Stats, or tap Sync now. A run is not written onto the plan until you confirm it.
+- Workout copy is still plain text. Nothing is sent to a watch. Garmin sync uses Garmin's unofficial Connect sign-in, so Garmin can change or block it. A CSV or FIT file is the fallback.
+- The activities CSV does not include splits. Splits come from a FIT file or from the Garmin activity when sync can read them. Garmin often downloads a FIT inside a zip; unzip it first.
+- Sync runs on the worker every six hours. The phone also syncs when you open it, pull down on Stats, or tap Sync now. WHOOP can also push a webhook. A run is not written onto the plan until you confirm it.
 - File import remains available if sync is down.
 - Fuel, pace and readiness notes are planning reminders, not medical, dietetic or coaching clearance.
-- Heart rate is whatever the file, Strava, WHOOP or you recorded. It is not interpreted as rhythm, safety or a fitness ceiling.
+- Heart rate is whatever the file, Garmin, WHOOP or you recorded. It is not interpreted as rhythm, safety or a fitness ceiling. Garmin is only worn for runs, so recovery, HRV, resting heart rate, sleep and daily strain come from WHOOP.
 - Drag-and-drop moving works with a mouse. On a phone, use the date field on the session.
 - The service worker caches the app shell after the first visit. Training data lives in IndexedDB. Synced copies also live in your private worker database, not in this repository.
 - English (UK) only. One schema version; older or newer backup files are rejected.
@@ -94,14 +94,14 @@ Set Garmin Connect and WHOOP to kilometres before you export.
 2. One Garmin FIT: open the activity on connect.garmin.com (Safari on iPhone) → gear → **Export Original** → unzip → import the `.fit`.
 3. WHOOP: app → More → App Settings → Data Export (Android: More → Data Export). Import `physiological_cycles.csv`, `sleeps.csv` and `workouts.csv` from the email. The link usually arrives within a day and expires after about a week.
 
-## Automatic Strava and WHOOP sync
+## Automatic Garmin and WHOOP sync
 
-The worker is a separate app in `sync-worker/`. The Garmin send worker is a different, unmerged branch, so they do not share a folder. Synced rows and OAuth tokens live in one D1 database: activities need date and dedupe queries, and tokens are two rows in the same place. The HTTP API never returns tokens. CORS allows only `https://trystan-f.github.io`. The phone sends `Authorization: Bearer <ACCESS_TOKEN>`.
+The worker is a separate app in `sync-worker/`. The Garmin send worker is a different, unmerged branch, so they do not share a folder. Synced rows and OAuth tokens live in one D1 database. The HTTP API never returns tokens or the Garmin password. CORS allows only `https://trystan-f.github.io`. The phone sends `Authorization: Bearer <ACCESS_TOKEN>`.
 
-1. Strava API app: open [strava.com/settings/api](https://www.strava.com/settings/api) and create an app. Set the Authorization Callback Domain to the worker host only, for example `marathon-sync.<account>.workers.dev`, with no path. Copy the client id and client secret.
-2. Link Garmin to Strava: connect.garmin.com → account menu → Settings → Connected Apps → Strava → Connect. New Garmin activities then show up in Strava, which is what this app reads.
-3. WHOOP app: open [developer.whoop.com](https://developer.whoop.com/) and create an app. Redirect URI: `https://<worker-host>/oauth/whoop/callback`. Scopes: `read:recovery`, `read:cycles`, `read:sleep`, `read:workout`, `offline`. Copy the client id, client secret, and the webhook secret from the dashboard.
-4. From `sync-worker/`:
+Garmin Connect has no official activity API here. The worker signs in the way the Connect mobile app does. That can break, ask for a code, or refuse a datacentre address. The last error and the last good sync time show under Settings → Connections. There is no Garmin webhook; the cron and the phone pull instead.
+
+1. WHOOP app: open [developer.whoop.com](https://developer.whoop.com/) and create an app. Redirect URI: `https://<worker-host>/oauth/whoop/callback`. Scopes: `read:recovery`, `read:cycles`, `read:sleep`, `read:workout`, `offline`. Copy the client id, client secret, and the webhook secret.
+2. From `sync-worker/`:
    ```bash
    npx wrangler d1 create marathon-sync
    ```
@@ -109,22 +109,13 @@ The worker is a separate app in `sync-worker/`. The Garmin send worker is a diff
    ```bash
    npx wrangler d1 execute marathon-sync --remote --file=schema.sql
    npx wrangler secret put ACCESS_TOKEN
-   npx wrangler secret put STRAVA_CLIENT_ID
-   npx wrangler secret put STRAVA_CLIENT_SECRET
-   npx wrangler secret put STRAVA_VERIFY_TOKEN
+   npx wrangler secret put GARMIN_EMAIL
+   npx wrangler secret put GARMIN_PASSWORD
    npx wrangler secret put WHOOP_CLIENT_ID
    npx wrangler secret put WHOOP_CLIENT_SECRET
    npx wrangler secret put WHOOP_WEBHOOK_SECRET
    npx wrangler deploy
    ```
-   `ACCESS_TOKEN` is a password you invent. The other secrets are the values from the steps above. `STRAVA_VERIFY_TOKEN` is another password you invent.
-5. Strava webhook, once, after deploy:
-   ```bash
-   curl -X POST https://www.strava.com/api/v3/push_subscriptions \
-     -F client_id=STRAVA_CLIENT_ID \
-     -F client_secret=STRAVA_CLIENT_SECRET \
-     -F callback_url=https://<worker-host>/strava/webhook \
-     -F verify_token=STRAVA_VERIFY_TOKEN
-   ```
-6. WHOOP webhook: in the WHOOP developer dashboard, add `https://<worker-host>/whoop/webhook` as a v2 webhook URL. The six-hour cron still syncs if a webhook is missed.
-7. In the app, Settings → Connections: paste the worker URL and the same `ACCESS_TOKEN`, then Connect Strava and Connect WHOOP. Opening the app, pulling down on Stats, or Sync now fetches activities since the plan start. A matching planned day waits for confirmation and does not change the planned distance.
+   `ACCESS_TOKEN` is a password you invent. `GARMIN_EMAIL` and `GARMIN_PASSWORD` are the Garmin Connect login. They never go in the repo or the phone.
+3. WHOOP webhook: in the WHOOP developer dashboard, add `https://<worker-host>/whoop/webhook` as a v2 webhook URL. The six-hour cron still syncs if a webhook is missed.
+4. In the app, Settings → Connections: paste the worker URL and the same `ACCESS_TOKEN`, then Connect WHOOP. Garmin appears once the worker secrets are set. If Garmin asks for a verification code, type it there. Opening the app, pulling down on Stats, or Sync now fetches Garmin runs since the plan start and WHOOP recovery, sleep and strain. A WHOOP run that overlaps a Garmin run adds strain to that Garmin activity. A WHOOP run with no Garmin match stays, marked WHOOP. A planned day still waits for confirmation and does not change the planned distance.

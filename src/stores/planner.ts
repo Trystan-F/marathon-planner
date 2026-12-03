@@ -12,7 +12,7 @@ import { applyActivityMatch, matchKey, suggestMatches, undoActivityApplication }
 import { mergeActivities } from '../domain/imports/merge';
 import { addOptionalEasyRun, setWeekMode } from '../domain/schedule';
 import { applySyncResult } from '../domain/sync/apply';
-import { disconnectProvider, pullSync, startProviderConnect } from '../domain/sync/client';
+import { disconnectProvider, pullSync, startWhoopConnect, submitGarminCode } from '../domain/sync/client';
 import { createBrowserStore, readAppData, writeAppData, type KeyValueStore } from '../domain/storage';
 import type {
   AppData,
@@ -367,9 +367,9 @@ export const usePlanner = defineStore('planner', () => {
     }
   }
 
-  async function connectProvider(provider: 'strava' | 'whoop'): Promise<string | null> {
+  async function connectWhoop(): Promise<string | null> {
     try {
-      const url = await startProviderConnect(data.value.sync.workerUrl, data.value.sync.accessToken, provider);
+      const url = await startWhoopConnect(data.value.sync.workerUrl, data.value.sync.accessToken);
       window.location.assign(url);
       return null;
     } catch (error) {
@@ -377,7 +377,16 @@ export const usePlanner = defineStore('planner', () => {
     }
   }
 
-  async function disconnectSync(provider: 'strava' | 'whoop'): Promise<string | null> {
+  async function sendGarminCode(code: string): Promise<string | null> {
+    try {
+      await submitGarminCode(data.value.sync.workerUrl, data.value.sync.accessToken, code);
+      return null;
+    } catch (error) {
+      return error instanceof Error ? error.message : 'Garmin did not accept that code.';
+    }
+  }
+
+  async function disconnectSync(provider: 'garmin' | 'whoop'): Promise<string | null> {
     try {
       await disconnectProvider(data.value.sync.workerUrl, data.value.sync.accessToken, provider);
       return null;
@@ -434,7 +443,8 @@ export const usePlanner = defineStore('planner', () => {
     addFourth,
     importBackup,
     syncConnections,
-    connectProvider,
+    connectWhoop,
+    sendGarminCode,
     disconnectSync,
     resetAll,
   };

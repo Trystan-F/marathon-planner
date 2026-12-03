@@ -41,7 +41,7 @@ describe('activity import', () => {
     expect(cycle?.strain).toBe(10.4);
     expect(cycle?.sleepMinutes).toBe(430);
     expect(first.activities.some((item) => item.kind === 'sleep' && item.sleepPerformancePct === 85)).toBe(true);
-    expect(first.activities.some((item) => item.name === 'Running' && item.strain === 8.1)).toBe(true);
+    expect(first.activities.some((item) => item.name.startsWith('WHOOP') && item.strain === 8.1)).toBe(true);
 
     const again = mergeActivities(first.activities, first.activities);
     expect(again.added).toBe(0);

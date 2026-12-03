@@ -2,34 +2,31 @@ import { todayIso } from '../dates';
 import type { ActivitySplit, StoredActivity } from '../imports/activity';
 import { toLondonDate } from '../imports/time';
 
-export type StravaActivity = {
-  id: number;
-  name?: string;
-  type?: string;
-  sport_type?: string;
-  start_date?: string;
+export type GarminActivity = {
+  activityId?: number;
+  activityName?: string;
+  activityType?: { typeKey?: string };
+  startTimeGMT?: string;
   distance?: number;
-  moving_time?: number;
-  elapsed_time?: number;
-  average_heartrate?: number;
-  max_heartrate?: number;
-  average_cadence?: number;
-  total_elevation_gain?: number;
-  suffer_score?: number;
+  duration?: number;
+  movingDuration?: number;
+  averageHR?: number;
+  maxHR?: number;
+  averageRunningCadenceInStepsPerMinute?: number;
+  averageCadence?: number;
+  elevationGain?: number;
+  aerobicTrainingEffect?: number;
+  activityTrainingLoad?: number;
+  vO2MaxValue?: number;
 };
 
-export type StravaLap = {
-  lap_index?: number;
+export type GarminSplit = {
+  lapIndex?: number;
   distance?: number;
-  elapsed_time?: number;
-  moving_time?: number;
-  average_heartrate?: number;
-};
-
-export type StravaStreams = {
-  heartrate?: number[];
-  distance?: number[];
-  time?: number[];
+  duration?: number;
+  movingDuration?: number;
+  averageHR?: number;
+  averageSpeed?: number;
 };
 
 export type WhoopCycle = {
@@ -74,44 +71,56 @@ export type WhoopWorkout = {
   } | null;
 };
 
-export function mapStravaActivity(activity: StravaActivity, laps: readonly StravaLap[] = [], streams?: StravaStreams): StoredActivity | null {
-  if (!Number.isFinite(activity.id) || !activity.start_date) return null;
-  const date = toLondonDate(activity.start_date);
+export function mapGarminActivity(activity: GarminActivity, laps: readonly GarminSplit[] = []): StoredActivity | null {
+  if (activity.activityId == null || !Number.isFinite(activity.activityId)) return null;
+  const started = garminInstant(activity.startTimeGMT);
+  if (!started) return null;
+  const date = toLondonDate(started);
   if (!date) return null;
-  const sport = activity.sport_type || activity.type || 'Activity';
-  const running = /run/i.test(sport);
+  const sport = activity.activityType?.typeKey || 'activity';
+  if (!/run|trail|treadmill|track/i.test(sport)) return null;
   const distance = finite(activity.distance);
-  const duration = finite(activity.moving_time) ?? finite(activity.elapsed_time);
-  const hearts = heartStats(streams?.heartrate);
+  const duration = finite(activity.movingDuration) ?? finite(activity.duration);
   const row: StoredActivity = {
-    id: `strava-${activity.id}`,
-    dedupeKey: `strava:${activity.id}`,
-    source: 'strava',
-    kind: running ? 'run' : 'other',
+    id: `garmin-${activity.activityId}`,
+    dedupeKey: `garmin:${activity.activityId}`,
+    source: 'garmin',
+    kind: 'run',
     date,
-    name: activity.name?.trim() || sport,
+    startedAt: started,
+    name: activity.activityName?.trim() || 'Run',
     sport,
   };
   if (distance != null) row.distanceMetres = Math.round(distance);
   if (duration != null) row.durationSeconds = Math.round(duration);
-  const average = finite(activity.average_heartrate) ?? hearts?.average;
-  const max = finite(activity.max_heartrate) ?? hearts?.max;
-  if (average != null) row.averageHr = Math.round(average);
-  if (max != null) row.maxHr = Math.round(max);
-  if (activity.average_cadence != null && Number.isFinite(activity.average_cadence)) {
-    const cadence = activity.average_cadence;
-    row.cadenceSpm = Math.round(running && cadence < 120 ? cadence * 2 : cadence);
-  }
-  if (activity.total_elevation_gain != null && Number.isFinite(activity.total_elevation_gain)) {
-    row.elevationGainMetres = Math.round(activity.total_elevation_gain);
-  }
+  if (finite(activity.averageHR) != null) row.averageHr = Math.round(activity.averageHR ?? 0);
+  if (finite(activity.maxHR) != null) row.maxHr = Math.round(activity.maxHR ?? 0);
+  const steps = finite(activity.averageRunningCadenceInStepsPerMinute);
+  const rawCadence = finite(activity.averageCadence);
+  if (steps != null) row.cadenceSpm = Math.round(steps);
+  else if (rawCadence != null) row.cadenceSpm = Math.round(rawCadence < 120 ? rawCadence * 2 : rawCadence);
+  if (finite(activity.elevationGain) != null) row.elevationGainMetres = Math.round(activity.elevationGain ?? 0);
+  if (finite(activity.aerobicTrainingEffect) != null) row.trainingEffect = activity.aerobicTrainingEffect;
+  if (finite(activity.activityTrainingLoad) != null) row.trainingLoad = activity.activityTrainingLoad;
+  if (finite(activity.vO2MaxValue) != null) row.vo2Max = activity.vO2MaxValue;
   if (distance != null && duration != null && distance > 0) row.avgPaceSecPerKm = Math.round(duration / (distance / 1000));
-  if (activity.suffer_score != null && Number.isFinite(activity.suffer_score)) row.trainingLoad = activity.suffer_score;
-  const fromLaps = lapSplits(laps);
-  const fromStreams = streams ? kilometreSplits(streams.distance ?? [], streams.time ?? [], streams.heartrate) : [];
-  const splits = fromLaps.length > 0 ? fromLaps : fromStreams;
+  const splits = garminSplits(laps);
   if (splits.length > 0) row.splits = splits;
   return row;
+}
+
+export function garminInstant(value: string | undefined): string | null {
+  if (!value) return null;
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  if (/[zZ]$/.test(trimmed) || /[+-]\d{2}:?\d{2}$/.test(trimmed)) {
+    const parsed = new Date(trimmed);
+    return Number.isNaN(parsed.getTime()) ? null : parsed.toISOString();
+  }
+  const local = trimmed.match(/^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}:\d{2})/);
+  if (!local) return null;
+  const parsed = new Date(`${local[1]}T${local[2]}Z`);
+  return Number.isNaN(parsed.getTime()) ? null : parsed.toISOString();
 }
 
 export function mapWhoopRecords(input: {
@@ -138,38 +147,6 @@ export function mapWhoopRecords(input: {
     if (mapped) activities.push(mapped);
   }
   return activities;
-}
-
-export function kilometreSplits(distance: readonly number[], time: readonly number[], heart?: readonly number[]): ActivitySplit[] {
-  if (distance.length === 0 || distance.length !== time.length) return [];
-  const splits: ActivitySplit[] = [];
-  let nextKm = 1000;
-  let index = 1;
-  let previousDistance = 0;
-  let previousTime = 0;
-  for (let i = 0; i < distance.length; i += 1) {
-    const metres = distance[i] ?? 0;
-    const seconds = time[i] ?? 0;
-    while (metres >= nextKm) {
-      const span = metres - previousDistance;
-      const fraction = span <= 0 ? 1 : (nextKm - previousDistance) / span;
-      const elapsed = previousTime + (seconds - previousTime) * fraction;
-      const split: ActivitySplit = {
-        index,
-        distanceMetres: 1000,
-        elapsedSeconds: Math.max(1, Math.round(elapsed - (splits[splits.length - 1]?.elapsedSeconds ?? 0))),
-      };
-      const hr = heart?.[i];
-      if (hr != null && hr > 0) split.averageHr = Math.round(hr);
-      if (split.elapsedSeconds > 0) split.paceSecPerKm = split.elapsedSeconds;
-      splits.push(split);
-      index += 1;
-      nextKm += 1000;
-    }
-    previousDistance = metres;
-    previousTime = seconds;
-  }
-  return splits;
 }
 
 function mapCycle(cycle: WhoopCycle, recovery: WhoopRecovery | undefined): StoredActivity | null {
@@ -226,6 +203,7 @@ function mapWorkout(workout: WhoopWorkout): StoredActivity | null {
     source: 'whoop',
     kind: running ? 'run' : 'workout',
     date,
+    startedAt: new Date(workout.start).toISOString(),
     name: sport,
     sport,
   };
@@ -251,29 +229,21 @@ function applyRecovery(row: StoredActivity, recovery: WhoopRecovery | undefined)
   if (score.hrv_rmssd_milli != null) row.hrvMs = Math.round(score.hrv_rmssd_milli);
 }
 
-function lapSplits(laps: readonly StravaLap[]): ActivitySplit[] {
+function garminSplits(laps: readonly GarminSplit[]): ActivitySplit[] {
   return laps.flatMap((lap, index) => {
     const distance = finite(lap.distance);
-    const seconds = finite(lap.moving_time) ?? finite(lap.elapsed_time);
+    const seconds = finite(lap.movingDuration) ?? finite(lap.duration);
     if (distance == null && seconds == null) return [];
     const split: ActivitySplit = {
-      index: lap.lap_index ?? index + 1,
+      index: lap.lapIndex ?? index + 1,
       distanceMetres: Math.round(distance ?? 0),
       elapsedSeconds: Math.round(seconds ?? 0),
     };
-    if (lap.average_heartrate != null && Number.isFinite(lap.average_heartrate)) split.averageHr = Math.round(lap.average_heartrate);
+    if (finite(lap.averageHR) != null) split.averageHr = Math.round(lap.averageHR ?? 0);
     if ((distance ?? 0) > 0 && (seconds ?? 0) > 0) split.paceSecPerKm = Math.round((seconds ?? 0) / ((distance ?? 1) / 1000));
+    else if (finite(lap.averageSpeed) != null && (lap.averageSpeed ?? 0) > 0) split.paceSecPerKm = Math.round(1000 / (lap.averageSpeed ?? 1));
     return [split];
   });
-}
-
-function heartStats(samples: readonly number[] | undefined): { average: number; max: number } | null {
-  const values = (samples ?? []).filter((sample) => Number.isFinite(sample) && sample > 0);
-  if (values.length === 0) return null;
-  return {
-    average: Math.round(values.reduce((sum, sample) => sum + sample, 0) / values.length),
-    max: Math.round(Math.max(...values)),
-  };
 }
 
 function between(start: string | undefined, end: string | undefined): number | undefined {

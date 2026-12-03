@@ -1,44 +1,31 @@
+import { addDays, todayIso } from '../dates';
 import type { StoredActivity } from '../imports/activity';
 import {
-  mapStravaActivity,
-  mapWhoopRecords,
-  type StravaActivity,
-  type StravaLap,
-  type StravaStreams,
-  type WhoopCycle,
-  type WhoopRecovery,
-  type WhoopSleep,
-  type WhoopWorkout,
-} from './map';
+  completeMfa,
+  GARMIN_API,
+  garminApiHeaders,
+  loginWithPassword,
+  refreshTokens,
+  tokenExpiresSoon,
+  tokenExpiry,
+  type FetchLike,
+} from './garminLogin';
+import { mapGarminActivity, mapWhoopRecords, type GarminActivity, type GarminSplit, type WhoopCycle, type WhoopRecovery, type WhoopSleep, type WhoopWorkout } from './map';
 import type { SyncStore, TokenRow } from './store';
 
-export type FetchLike = (url: string, init?: RequestInit) => Promise<Response>;
+export type { FetchLike };
 
 export type ProviderSecrets = {
-  stravaClientId: string;
-  stravaClientSecret: string;
+  garminEmail: string;
+  garminPassword: string;
   whoopClientId: string;
   whoopClientSecret: string;
 };
 
-const STRAVA_AUTH = 'https://www.strava.com/oauth/authorize';
-const STRAVA_TOKEN = 'https://www.strava.com/oauth/token';
-const STRAVA_API = 'https://www.strava.com/api/v3';
 const WHOOP_AUTH = 'https://api.prod.whoop.com/oauth/oauth2/auth';
 const WHOOP_TOKEN = 'https://api.prod.whoop.com/oauth/oauth2/token';
 const WHOOP_API = 'https://api.prod.whoop.com/developer';
 const WHOOP_SCOPES = 'read:recovery read:cycles read:sleep read:workout offline';
-
-export function stravaAuthorizeUrl(clientId: string, redirectUri: string, state: string): string {
-  const url = new URL(STRAVA_AUTH);
-  url.searchParams.set('client_id', clientId);
-  url.searchParams.set('redirect_uri', redirectUri);
-  url.searchParams.set('response_type', 'code');
-  url.searchParams.set('approval_prompt', 'auto');
-  url.searchParams.set('scope', 'activity:read_all');
-  url.searchParams.set('state', state);
-  return url.toString();
-}
 
 export function whoopAuthorizeUrl(clientId: string, redirectUri: string, state: string): string {
   const url = new URL(WHOOP_AUTH);
@@ -50,16 +37,6 @@ export function whoopAuthorizeUrl(clientId: string, redirectUri: string, state: 
   return url.toString();
 }
 
-export async function exchangeStravaCode(fetchImpl: FetchLike, secrets: ProviderSecrets, code: string): Promise<TokenRow> {
-  const body = new URLSearchParams({
-    client_id: secrets.stravaClientId,
-    client_secret: secrets.stravaClientSecret,
-    code,
-    grant_type: 'authorization_code',
-  });
-  return readToken('strava', await fetchImpl(STRAVA_TOKEN, { method: 'POST', body }));
-}
-
 export async function exchangeWhoopCode(fetchImpl: FetchLike, secrets: ProviderSecrets, code: string, redirectUri: string): Promise<TokenRow> {
   const body = new URLSearchParams({
     client_id: secrets.whoopClientId,
@@ -68,57 +45,60 @@ export async function exchangeWhoopCode(fetchImpl: FetchLike, secrets: ProviderS
     grant_type: 'authorization_code',
     redirect_uri: redirectUri,
   });
-  return readToken('whoop', await fetchImpl(WHOOP_TOKEN, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body }));
+  return readWhoopToken(await fetchImpl(WHOOP_TOKEN, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body }));
 }
 
-export async function syncStrava(store: SyncStore, fetchImpl: FetchLike, secrets: ProviderSecrets, since: string): Promise<{ activities: StoredActivity[]; warnings: string[] }> {
+export async function syncGarmin(
+  store: SyncStore,
+  fetchImpl: FetchLike,
+  secrets: ProviderSecrets,
+  since: string,
+  delayMs = 0,
+): Promise<{ activities: StoredActivity[]; warnings: string[] }> {
   const warnings: string[] = [];
-  const token = await freshToken(store, fetchImpl, secrets, 'strava');
-  if (!token) return { activities: [], warnings: ['Strava is not connected.'] };
-  const after = Math.floor(Date.parse(`${since}T00:00:00Z`) / 1000);
-  const summaries: StravaActivity[] = [];
-  for (let page = 1; page <= 6; page += 1) {
-    const response = await fetchImpl(`${STRAVA_API}/athlete/activities?after=${after}&per_page=50&page=${page}`, {
-      headers: { Authorization: `Bearer ${token.accessToken}` },
-    });
+  const access = await garminAccess(store, fetchImpl, secrets, delayMs);
+  const state = await store.getSyncState('garmin');
+  const start = incrementalStart(since, state.lastSyncedAt);
+  const end = todayIso();
+  const summaries: GarminActivity[] = [];
+  for (let offset = 0; offset < 200; offset += 20) {
+    const url = `${GARMIN_API}/activitylist-service/activities/search/activities?startDate=${start}&endDate=${end}&start=${offset}&limit=20`;
+    const response = await fetchImpl(url, { headers: garminApiHeaders(access) });
     if (response.status === 429) {
-      warnings.push('Strava rate limit reached. The next sync will continue.');
+      warnings.push('Garmin rate limit reached. Saved runs stay, and the next sync will continue.');
       break;
     }
-    if (!response.ok) {
-      warnings.push('Strava activities could not be read.');
-      break;
-    }
-    const pageRows = (await response.json()) as StravaActivity[];
-    summaries.push(...pageRows);
-    if (pageRows.length < 50) break;
+    if (!response.ok) throw new Error(`Garmin activities could not be read (${response.status}).`);
+    const page = (await response.json()) as GarminActivity[];
+    summaries.push(...page);
+    if (page.length < 20) break;
   }
   const activities: StoredActivity[] = [];
+  let detailed = 0;
   for (const summary of summaries) {
-    const detailed = await stravaDetail(fetchImpl, token.accessToken, summary, warnings);
-    if (detailed) {
-      activities.push(detailed);
-      await store.upsertActivity(detailed);
+    const sport = summary.activityType?.typeKey ?? '';
+    if (!/run|trail|treadmill|track/i.test(sport)) continue;
+    let laps: GarminSplit[] = [];
+    if (detailed < 25 && summary.activityId != null) {
+      const splitResponse = await fetchImpl(`${GARMIN_API}/activity-service/activity/${summary.activityId}/splits`, { headers: garminApiHeaders(access) });
+      if (splitResponse.ok) laps = readSplits(await splitResponse.json());
+      else warnings.push(`Splits for Garmin activity ${summary.activityId} were not available (${splitResponse.status}).`);
+      detailed += 1;
     }
+    const mapped = mapGarminActivity(summary, laps);
+    if (!mapped) continue;
+    activities.push(mapped);
+    await store.upsertActivity(mapped);
   }
-  await store.putCursor('strava', new Date().toISOString());
+  if (summaries.filter((item) => /run|trail|treadmill|track/i.test(item.activityType?.typeKey ?? '')).length > detailed) {
+    warnings.push('Some Garmin runs were saved without splits. The next sync will try again.');
+  }
   return { activities, warnings };
-}
-
-export async function syncOneStrava(store: SyncStore, fetchImpl: FetchLike, secrets: ProviderSecrets, activityId: number): Promise<void> {
-  const token = await freshToken(store, fetchImpl, secrets, 'strava');
-  if (!token) return;
-  const response = await fetchImpl(`${STRAVA_API}/activities/${activityId}`, { headers: { Authorization: `Bearer ${token.accessToken}` } });
-  if (!response.ok) return;
-  const summary = (await response.json()) as StravaActivity;
-  const mapped = await stravaDetail(fetchImpl, token.accessToken, summary, []);
-  if (mapped) await store.upsertActivity(mapped);
-  await store.putCursor('strava', new Date().toISOString());
 }
 
 export async function syncWhoop(store: SyncStore, fetchImpl: FetchLike, secrets: ProviderSecrets, since: string): Promise<{ activities: StoredActivity[]; warnings: string[] }> {
   const warnings: string[] = [];
-  const token = await freshToken(store, fetchImpl, secrets, 'whoop');
+  const token = await freshWhoop(store, fetchImpl, secrets);
   if (!token) return { activities: [], warnings: ['WHOOP is not connected.'] };
   const start = `${since}T00:00:00.000Z`;
   const cycles = await whoopPages<WhoopCycle>(fetchImpl, token.accessToken, '/v2/cycle', start, warnings);
@@ -127,25 +107,22 @@ export async function syncWhoop(store: SyncStore, fetchImpl: FetchLike, secrets:
   const workouts = await whoopPages<WhoopWorkout>(fetchImpl, token.accessToken, '/v2/activity/workout', start, warnings);
   const activities = mapWhoopRecords({ cycles, recoveries, sleeps, workouts });
   for (const activity of activities) await store.upsertActivity(activity);
-  await store.putCursor('whoop', new Date().toISOString());
   return { activities, warnings };
 }
 
 export async function syncWhoopResource(store: SyncStore, fetchImpl: FetchLike, secrets: ProviderSecrets, kind: 'sleep' | 'workout' | 'recovery', id: string): Promise<void> {
-  const token = await freshToken(store, fetchImpl, secrets, 'whoop');
+  const token = await freshWhoop(store, fetchImpl, secrets);
   if (!token) return;
   const headers = { Authorization: `Bearer ${token.accessToken}` };
   if (kind === 'workout') {
     const response = await fetchImpl(`${WHOOP_API}/v2/activity/workout/${id}`, { headers });
     if (!response.ok) return;
-    const activities = mapWhoopRecords({ workouts: [(await response.json()) as WhoopWorkout] });
-    for (const activity of activities) await store.upsertActivity(activity);
-  } else if (kind === 'sleep' || kind === 'recovery') {
+    for (const activity of mapWhoopRecords({ workouts: [(await response.json()) as WhoopWorkout] })) await store.upsertActivity(activity);
+  } else {
     const response = await fetchImpl(`${WHOOP_API}/v2/activity/sleep/${id}`, { headers });
     if (!response.ok) return;
     const sleep = (await response.json()) as WhoopSleep;
-    const sleeps = mapWhoopRecords({ sleeps: [sleep] });
-    for (const activity of sleeps) await store.upsertActivity(activity);
+    for (const activity of mapWhoopRecords({ sleeps: [sleep] })) await store.upsertActivity(activity);
     if (sleep.cycle_id != null) {
       const cycleResponse = await fetchImpl(`${WHOOP_API}/v2/cycle/${sleep.cycle_id}`, { headers });
       const recoveryResponse = await fetchImpl(`${WHOOP_API}/v2/cycle/${sleep.cycle_id}/recovery`, { headers });
@@ -154,25 +131,48 @@ export async function syncWhoopResource(store: SyncStore, fetchImpl: FetchLike, 
       for (const activity of mapWhoopRecords({ cycles, recoveries })) await store.upsertActivity(activity);
     }
   }
-  await store.putCursor('whoop', new Date().toISOString());
 }
 
-async function stravaDetail(fetchImpl: FetchLike, accessToken: string, summary: StravaActivity, warnings: string[]): Promise<StoredActivity | null> {
-  const headers = { Authorization: `Bearer ${accessToken}` };
-  let laps: StravaLap[] = [];
-  let streams: StravaStreams | undefined;
-  const running = /run/i.test(summary.sport_type || summary.type || '');
-  if (running) {
-    const lapResponse = await fetchImpl(`${STRAVA_API}/activities/${summary.id}/laps`, { headers });
-    if (lapResponse.ok) laps = (await lapResponse.json()) as StravaLap[];
-    const streamResponse = await fetchImpl(`${STRAVA_API}/activities/${summary.id}/streams?keys=heartrate,time,distance&key_by_type=true`, { headers });
-    if (streamResponse.status === 429) warnings.push('Strava rate limit reached while reading heart rate.');
-    else if (streamResponse.ok) {
-      const payload = (await streamResponse.json()) as { heartrate?: { data?: number[] }; time?: { data?: number[] }; distance?: { data?: number[] } };
-      streams = { heartrate: payload.heartrate?.data, time: payload.time?.data, distance: payload.distance?.data };
+export async function finishGarminMfa(store: SyncStore, fetchImpl: FetchLike, code: string): Promise<void> {
+  const pending = await store.getMfa();
+  if (!pending) throw new Error('Garmin is not waiting for a verification code.');
+  const tokens = await completeMfa(fetchImpl, pending, code);
+  await saveGarminTokens(store, tokens);
+  await store.putMfa(null);
+}
+
+async function garminAccess(store: SyncStore, fetchImpl: FetchLike, secrets: ProviderSecrets, delayMs: number): Promise<string> {
+  const current = await store.getToken('garmin');
+  if (current?.clientId && !tokenExpiresSoon(current.accessToken)) return current.accessToken;
+  if (current?.clientId) {
+    try {
+      const refreshed = await refreshTokens(fetchImpl, { accessToken: current.accessToken, refreshToken: current.refreshToken, clientId: current.clientId });
+      await saveGarminTokens(store, refreshed);
+      return refreshed.accessToken;
+    } catch {
+      /* Refresh failed. Sign in again with the worker secrets. */
     }
   }
-  return mapStravaActivity(summary, laps, streams);
+  if (!secrets.garminEmail || !secrets.garminPassword) throw new Error('Garmin email and password are not set on the worker.');
+  const login = await loginWithPassword(fetchImpl, secrets.garminEmail, secrets.garminPassword, delayMs);
+  if (login.status === 'mfa') {
+    await store.putMfa(login.pending);
+    throw new Error('Garmin asked for a verification code. Enter it under Connections.');
+  }
+  await saveGarminTokens(store, login.tokens);
+  await store.putMfa(null);
+  return login.tokens.accessToken;
+}
+
+async function saveGarminTokens(store: SyncStore, tokens: { accessToken: string; refreshToken: string; clientId: string }): Promise<void> {
+  await store.putToken({
+    provider: 'garmin',
+    accessToken: tokens.accessToken,
+    refreshToken: tokens.refreshToken,
+    expiresAt: tokenExpiry(tokens.accessToken) ?? Math.floor(Date.now() / 1000) + 3600,
+    athleteId: null,
+    clientId: tokens.clientId,
+  });
 }
 
 async function whoopPages<T>(fetchImpl: FetchLike, accessToken: string, path: string, start: string, warnings: string[]): Promise<T[]> {
@@ -200,35 +200,50 @@ async function whoopPages<T>(fetchImpl: FetchLike, accessToken: string, path: st
   return rows;
 }
 
-async function freshToken(store: SyncStore, fetchImpl: FetchLike, secrets: ProviderSecrets, provider: 'strava' | 'whoop'): Promise<TokenRow | null> {
-  const current = await store.getToken(provider);
+async function freshWhoop(store: SyncStore, fetchImpl: FetchLike, secrets: ProviderSecrets): Promise<TokenRow | null> {
+  const current = await store.getToken('whoop');
   if (!current) return null;
   if (current.expiresAt * 1000 > Date.now() + 60_000) return current;
   const body = new URLSearchParams({
-    client_id: provider === 'strava' ? secrets.stravaClientId : secrets.whoopClientId,
-    client_secret: provider === 'strava' ? secrets.stravaClientSecret : secrets.whoopClientSecret,
+    client_id: secrets.whoopClientId,
+    client_secret: secrets.whoopClientSecret,
     grant_type: 'refresh_token',
     refresh_token: current.refreshToken,
   });
-  const endpoint = provider === 'strava' ? STRAVA_TOKEN : WHOOP_TOKEN;
-  const response = await fetchImpl(endpoint, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body });
+  const response = await fetchImpl(WHOOP_TOKEN, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body });
   if (!response.ok) return current;
-  const next = await readToken(provider, response);
-  next.athleteId = next.athleteId ?? current.athleteId;
+  const next = await readWhoopToken(response);
   await store.putToken(next);
   return next;
 }
 
-async function readToken(provider: 'strava' | 'whoop', response: Response): Promise<TokenRow> {
-  if (!response.ok) throw new Error(`${provider} token exchange failed.`);
-  const payload = (await response.json()) as { access_token?: string; refresh_token?: string; expires_at?: number; expires_in?: number; athlete?: { id?: number } };
-  if (!payload.access_token || !payload.refresh_token) throw new Error(`${provider} did not return tokens.`);
-  const expiresAt = payload.expires_at ?? Math.floor(Date.now() / 1000) + (payload.expires_in ?? 3600);
+async function readWhoopToken(response: Response): Promise<TokenRow> {
+  if (!response.ok) throw new Error('WHOOP token exchange failed.');
+  const payload = (await response.json()) as { access_token?: string; refresh_token?: string; expires_in?: number };
+  if (!payload.access_token || !payload.refresh_token) throw new Error('WHOOP did not return tokens.');
   return {
-    provider,
+    provider: 'whoop',
     accessToken: payload.access_token,
     refreshToken: payload.refresh_token,
-    expiresAt,
-    athleteId: payload.athlete?.id != null ? String(payload.athlete.id) : null,
+    expiresAt: Math.floor(Date.now() / 1000) + (payload.expires_in ?? 3600),
+    athleteId: null,
+    clientId: null,
   };
 }
+
+function readSplits(payload: unknown): GarminSplit[] {
+  if (Array.isArray(payload)) return payload as GarminSplit[];
+  if (payload && typeof payload === 'object' && Array.isArray((payload as { lapDTOs?: unknown }).lapDTOs)) {
+    return (payload as { lapDTOs: GarminSplit[] }).lapDTOs;
+  }
+  return [];
+}
+
+function incrementalStart(since: string, lastSyncedAt: string | null): string {
+  if (!lastSyncedAt) return since;
+  const day = lastSyncedAt.slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) return since;
+  const recent = addDays(day, -1);
+  return recent > since ? recent : since;
+}
+

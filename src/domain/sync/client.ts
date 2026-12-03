@@ -1,8 +1,14 @@
 import type { StoredActivity } from '../imports/activity';
 
 export type ConnectionStatus = {
-  strava: { connected: boolean; lastSyncedAt: string | null; athleteId: string | null };
-  whoop: { connected: boolean; lastSyncedAt: string | null };
+  garmin: {
+    configured: boolean;
+    connected: boolean;
+    needsCode: boolean;
+    lastSyncedAt: string | null;
+    lastError: string | null;
+  };
+  whoop: { connected: boolean; lastSyncedAt: string | null; lastError: string | null };
 };
 
 export type SyncPull = {
@@ -26,15 +32,27 @@ export async function fetchSyncStatus(baseUrl: string, accessToken: string): Pro
   return (await response.json()) as ConnectionStatus;
 }
 
-export async function startProviderConnect(baseUrl: string, accessToken: string, provider: 'strava' | 'whoop'): Promise<string> {
-  const response = await fetch(endpoint(baseUrl, `/oauth/${provider}/start`), { method: 'POST', headers: headers(accessToken) });
-  if (!response.ok) throw new Error(provider === 'strava' ? 'Strava connect did not start.' : 'WHOOP connect did not start.');
+export async function startWhoopConnect(baseUrl: string, accessToken: string): Promise<string> {
+  const response = await fetch(endpoint(baseUrl, '/oauth/whoop/start'), { method: 'POST', headers: headers(accessToken) });
+  if (!response.ok) throw new Error('WHOOP connect did not start.');
   const body = (await response.json()) as { authorizeUrl?: string };
   if (!body.authorizeUrl) throw new Error('The worker did not return a connect link.');
   return body.authorizeUrl;
 }
 
-export async function disconnectProvider(baseUrl: string, accessToken: string, provider: 'strava' | 'whoop'): Promise<void> {
+export async function submitGarminCode(baseUrl: string, accessToken: string, code: string): Promise<void> {
+  const response = await fetch(endpoint(baseUrl, '/garmin/code'), {
+    method: 'POST',
+    headers: headers(accessToken),
+    body: JSON.stringify({ code }),
+  });
+  if (!response.ok) {
+    const body = (await response.json().catch(() => null)) as { error?: string } | null;
+    throw new Error(body?.error ?? 'Garmin did not accept that code.');
+  }
+}
+
+export async function disconnectProvider(baseUrl: string, accessToken: string, provider: 'garmin' | 'whoop'): Promise<void> {
   const response = await fetch(endpoint(baseUrl, '/disconnect'), {
     method: 'POST',
     headers: headers(accessToken),
