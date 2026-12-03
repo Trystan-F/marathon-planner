@@ -113,7 +113,14 @@ export type RunLog = {
   symptoms?: Symptom[];
   notes?: string;
   reps?: { metres: number; seconds: number; recoverySeconds?: number; notes?: string }[];
-  fuel?: { carbGrams?: number; fluidMl?: number; tolerance?: string };
+  fuel?: {
+    carbGrams?: number;
+    fluidMl?: number;
+    tolerance?: string;
+    /** When the gels were taken, in the athlete's words. */
+    timing?: string;
+    gi?: 'fine' | 'uneasy' | 'stopped';
+  };
   shoeId?: string;
   terrainNotes?: string;
   /** True when the log was created by ticking the session done, using planned distance and time. */

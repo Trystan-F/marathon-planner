@@ -1,4 +1,4 @@
-import type { LocalDate } from './types';
+import type { LocalDate, RunLog } from './types';
 
 export type FuelInput = {
   durationSeconds: number | null;
@@ -205,6 +205,33 @@ export function estimateFuel(input: FuelInput): FuelEstimate {
     actualCarbGrams: actualCarb,
     actualGramsPerHour: actualPerHour,
     roundingNote: rounded,
+  };
+}
+
+/** What has actually sat well on long runs. It never tells you to eat more. */
+export function fuelPractice(logs: readonly RunLog[]): { headline: string; detail: string } {
+  const rows = logs.filter((log) => log.actualMetres >= 14_000 && log.fuel && (log.fuel.carbGrams != null || log.fuel.gi));
+  if (rows.length === 0) {
+    return {
+      headline: 'No long-run fuel logged yet.',
+      detail: 'On runs of 14 km or more, record the grams, the fluid, when you took it, and how your stomach felt.',
+    };
+  }
+  const settled = rows.filter((log) => log.fuel?.gi === 'fine' && log.fuel.carbGrams != null && log.elapsedSeconds > 0);
+  if (settled.length === 0) {
+    return {
+      headline: `${rows.length} long run${rows.length === 1 ? '' : 's'} have fuel notes.`,
+      detail: 'None are marked as sitting well. Keep uneasy or stopped practices off race day.',
+    };
+  }
+  const perHour = settled.map((log) => (log.fuel?.carbGrams ?? 0) / (log.elapsedSeconds / 3600));
+  const average = perHour.reduce((sum, value) => sum + value, 0) / perHour.length;
+  if (!Number.isFinite(average)) {
+    return { headline: 'Fuel notes are incomplete.', detail: 'A duration is needed before grams per hour can be shown.' };
+  }
+  return {
+    headline: `About ${Math.round(average)} g/hour sat well.`,
+    detail: `That comes from ${settled.length} long run${settled.length === 1 ? '' : 's'} you marked as fine. It is a record of practice, not a target to beat.`,
   };
 }
 

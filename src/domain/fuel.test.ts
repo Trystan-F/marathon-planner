@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { estimateFuel, fuelBand, waterReminder } from './fuel';
+import { estimateFuel, fuelBand, fuelPractice, waterReminder } from './fuel';
+import type { RunLog } from './types';
 
 function assertFiniteTree(value: unknown): void {
   if (typeof value === 'number') {
@@ -101,5 +102,14 @@ describe('fuel estimates', () => {
     expect(fuelBand(42_195).carbMin).toBe(60);
     expect(waterReminder()).toMatch(/thirst/i);
     expect(waterReminder()).not.toMatch(/NaN|Infinity/);
+    const settled: RunLog = {
+      id: 'long',
+      date: '2026-12-05',
+      actualMetres: 16_000,
+      elapsedSeconds: 5400,
+      fuel: { carbGrams: 40, gi: 'fine', timing: 'At 40 min', fluidMl: 200 },
+    };
+    expect(fuelPractice([settled]).headline).toBe('About 27 g/hour sat well.');
+    expect(fuelPractice([]).headline).toMatch(/No long-run fuel/);
   });
 });

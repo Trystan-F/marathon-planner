@@ -156,6 +156,7 @@ const maxPlanned = computed(() => Math.max(1, ...blockWeeks.value.map((item) => 
         <p class="kicker">Plan</p>
         <h1>{{ mode === 'week' ? 'This week' : 'Full block' }}</h1>
         <p class="fine type-key"><span class="run-easy">Easy</span><span class="run-long">Long</span><span class="run-threshold">Tempo</span><span class="run-intervals">Intervals</span><span class="run-race">Race</span><span class="run-rest">Rest</span></p>
+        <RouterLink class="btn btn-tertiary btn-stretch" :to="{ name: 'review' }">Weekly review</RouterLink>
       </div>
       <button type="button" class="btn btn-primary" @click="sheet = 'block'">Add</button>
     </header>

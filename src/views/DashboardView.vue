@@ -3,7 +3,7 @@ import { computed, onUnmounted, ref, watch } from 'vue';
 import { RouterLink } from 'vue-router';
 import ProposalCard from '../components/ProposalCard.vue';
 import ScoreRing from '../components/ScoreRing.vue';
-import { daysBetween } from '../domain/dates';
+import { daysBetween, weekdayIndex } from '../domain/dates';
 import { estimatedSessionSeconds } from '../domain/completion';
 import PaceText from '../components/PaceText.vue';
 import { formatDuration, formatKm, formatUkDate, formatUkShort, weekdayShort } from '../domain/format';
@@ -72,6 +72,7 @@ onUnmounted(() => window.removeEventListener('keydown', onEscape));
 
 const signal = computed(() => recoverySignal(planner.data.activities, planner.today));
 const todaySport = computed(() => sportLoads(planner.data.activities, planner.today));
+const weekEnd = computed(() => weekdayIndex(planner.today) === 6);
 const shoesNote = computed(() => shoeWarning(shoeStatuses(planner.data.shoes, planner.data.activities, planner.data.logs)));
 const recoveryProposal = computed(() => planner.proposals.some((item) => item.rule === 'recovery'));
 
@@ -179,6 +180,7 @@ const waiting = computed(() => {
       </RouterLink>
     </section>
 
+    <RouterLink v-if="weekEnd" class="btn btn-secondary" :to="{ name: 'review' }">Weekly review</RouterLink>
     <RouterLink class="btn btn-tertiary btn-stretch" :to="{ name: 'calendar' }">Open the week</RouterLink>
 
     <div v-if="loadOpen" class="modal-back" @click.self="loadOpen = false">

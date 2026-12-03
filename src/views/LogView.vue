@@ -47,6 +47,8 @@ const form = reactive({
   carbGrams: '',
   fluidMl: '',
   tolerance: '',
+  timing: '',
+  gi: '' as '' | 'fine' | 'uneasy' | 'stopped',
   reps: [] as { metres: string; seconds: string; recovery: string; notes: string }[],
 });
 
@@ -77,6 +79,8 @@ watch(
       form.carbGrams = log.fuel?.carbGrams != null ? String(log.fuel.carbGrams) : '';
       form.fluidMl = log.fuel?.fluidMl != null ? String(log.fuel.fluidMl) : '';
       form.tolerance = log.fuel?.tolerance ?? '';
+      form.timing = log.fuel?.timing ?? '';
+      form.gi = log.fuel?.gi ?? '';
       form.reps = (log.reps ?? []).map((rep) => ({
         metres: String(rep.metres),
         seconds: String(rep.seconds),
@@ -161,11 +165,13 @@ function save(): void {
   if (reps.length) entry.reps = reps;
   const carb = optionalNumber(form.carbGrams);
   const fluid = optionalNumber(form.fluidMl);
-  if (carb != null || fluid != null || form.tolerance.trim()) {
+  if (carb != null || fluid != null || form.tolerance.trim() || form.timing.trim() || form.gi) {
     entry.fuel = {
       ...(carb != null ? { carbGrams: carb } : {}),
       ...(fluid != null ? { fluidMl: fluid } : {}),
       ...(form.tolerance.trim() ? { tolerance: form.tolerance.trim() } : {}),
+      ...(form.timing.trim() ? { timing: form.timing.trim() } : {}),
+      ...(form.gi ? { gi: form.gi } : {}),
     };
   }
   planner.saveLog(entry, session.value || existing.value?.sessionId ? (form.partial ? 'partial' : 'completed') : undefined);
@@ -240,6 +246,16 @@ function addRep(): void {
         <label class="field"><span>Carbohydrate taken (g)</span><input v-model="form.carbGrams" inputmode="decimal" /></label>
         <label class="field"><span>Fluid (ml), if you measured it</span><input v-model="form.fluidMl" inputmode="numeric" /></label>
         <label class="field"><span>Gut tolerance</span><input v-model="form.tolerance" /></label>
+        <label class="field"><span>When you took it</span><input v-model="form.timing" placeholder="For example, one gel at 40 min" /></label>
+        <label class="field">
+          <span>How your stomach felt</span>
+          <select v-model="form.gi">
+            <option value="">Not recorded</option>
+            <option value="fine">Sat well</option>
+            <option value="uneasy">Uneasy</option>
+            <option value="stopped">Stopped</option>
+          </select>
+        </label>
       </div>
     </details>
     <p v-if="error" class="error" role="alert">{{ error }}</p>
