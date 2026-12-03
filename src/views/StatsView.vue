@@ -23,6 +23,7 @@ import { usePlanner } from '../stores/planner';
 const planner = usePlanner();
 const route = useRoute();
 const range = ref<RangeId>('12w');
+let pullStart = 0;
 const notice = ref('');
 const busy = ref(false);
 
@@ -70,6 +71,16 @@ function filled(points: ChartPoint[], index = 0): boolean {
   return points.some((point) => point.values[index] != null);
 }
 
+function onTouchStart(event: TouchEvent): void {
+  pullStart = window.scrollY < 8 ? (event.touches[0]?.clientY ?? 0) : 0;
+}
+
+function onTouchEnd(event: TouchEvent): void {
+  const end = event.changedTouches[0]?.clientY ?? 0;
+  if (pullStart > 0 && end - pullStart > 72) void planner.syncConnections(true);
+  pullStart = 0;
+}
+
 async function onFiles(event: Event): Promise<void> {
   const input = event.target as HTMLInputElement;
   const chosen = [...(input.files ?? [])];
@@ -90,11 +101,13 @@ async function onFiles(event: Event): Promise<void> {
 </script>
 
 <template>
-  <div class="stack">
+  <div class="stack" @touchstart.passive="onTouchStart" @touchend.passive="onTouchEnd">
     <header>
       <p class="kicker">Stats</p>
       <h1>Your data, on this phone</h1>
-      <p class="lede">Files stay in this browser. Nothing is uploaded.</p>
+      <p class="lede">Files stay on this phone. Garmin runs and WHOOP recovery sync through your worker.</p>
+      <button v-if="planner.data.sync.workerUrl" type="button" class="btn btn-ghost" :disabled="planner.syncing" @click="planner.syncConnections(true)">{{ planner.syncing ? 'Syncing…' : 'Sync now' }}</button>
+      <p v-if="planner.syncMessage" class="fine" role="status">{{ planner.syncMessage }}</p>
     </header>
 
     <section class="card stack">
@@ -201,6 +214,7 @@ async function onFiles(event: Event): Promise<void> {
         <span>
           <strong>{{ activity.name }}</strong>
           <small> · {{ formatUkDate(activity.date) }}</small>
+          <small v-if="activity.source === 'whoop' && activity.kind === 'run'"> · WHOOP</small>
         </span>
         <span class="metric">{{ activity.distanceMetres != null ? formatKm(activity.distanceMetres) + ' km' : activity.kind }}</span>
       </RouterLink>

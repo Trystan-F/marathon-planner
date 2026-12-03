@@ -297,6 +297,14 @@ export type AppData = {
   activityApplications: ActivityApplication[];
   /** `${activityId}:${sessionId}` pairs the athlete dismissed. */
   dismissedActivityMatches: string[];
+  /** Worker address and the shared access token. Empty until the athlete fills them in. */
+  sync: SyncSettings;
+};
+
+export type SyncSettings = {
+  workerUrl: string;
+  accessToken: string;
+  lastSyncedAt: string | null;
 };
 
 export const SCHEMA_VERSION = 1 as const;

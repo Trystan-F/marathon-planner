@@ -11,6 +11,8 @@ import type { ImportFile } from '../domain/imports/activity';
 import { applyActivityMatch, matchKey, suggestMatches, undoActivityApplication } from '../domain/imports/match';
 import { mergeActivities } from '../domain/imports/merge';
 import { addOptionalEasyRun, setWeekMode } from '../domain/schedule';
+import { applySyncResult } from '../domain/sync/apply';
+import { disconnectProvider, pullSync, startWhoopConnect, submitGarminCode } from '../domain/sync/client';
 import { createBrowserStore, readAppData, writeAppData, type KeyValueStore } from '../domain/storage';
 import type {
   AppData,
@@ -62,6 +64,8 @@ export type OnboardingInput = {
 export const usePlanner = defineStore('planner', () => {
   const data = ref<AppData>(createInitialData());
   const hydrated = ref(false);
+  const syncing = ref(false);
+  const syncMessage = ref<string | null>(null);
   const persistError = ref<string | null>(null);
   const corrupt = ref(false);
   const today = computed(() => todayIso());
@@ -340,6 +344,57 @@ export const usePlanner = defineStore('planner', () => {
     return null;
   }
 
+  async function syncConnections(force = false): Promise<void> {
+    const settings = data.value.sync;
+    if (!settings.workerUrl.trim() || !settings.accessToken.trim()) return;
+    if (!force && settings.lastSyncedAt) {
+      const age = Date.now() - Date.parse(settings.lastSyncedAt);
+      if (Number.isFinite(age) && age >= 0 && age < 5 * 60 * 1000) return;
+    }
+    if (syncing.value) return;
+    syncing.value = true;
+    syncMessage.value = null;
+    try {
+      const since = data.value.weeks[0]?.weekStart ?? addDays(today.value, -183);
+      const result = await pullSync(settings.workerUrl, settings.accessToken, since);
+      data.value.activities = applySyncResult(data.value.activities, result.activities, result.removedKeys);
+      data.value.sync.lastSyncedAt = result.syncedAt;
+      syncMessage.value = result.warnings[0] ?? null;
+    } catch (error) {
+      syncMessage.value = error instanceof Error ? error.message : 'Sync failed.';
+    } finally {
+      syncing.value = false;
+    }
+  }
+
+  async function connectWhoop(): Promise<string | null> {
+    try {
+      const url = await startWhoopConnect(data.value.sync.workerUrl, data.value.sync.accessToken);
+      window.location.assign(url);
+      return null;
+    } catch (error) {
+      return error instanceof Error ? error.message : 'Connect failed.';
+    }
+  }
+
+  async function sendGarminCode(code: string): Promise<string | null> {
+    try {
+      await submitGarminCode(data.value.sync.workerUrl, data.value.sync.accessToken, code);
+      return null;
+    } catch (error) {
+      return error instanceof Error ? error.message : 'Garmin did not accept that code.';
+    }
+  }
+
+  async function disconnectSync(provider: 'garmin' | 'whoop'): Promise<string | null> {
+    try {
+      await disconnectProvider(data.value.sync.workerUrl, data.value.sync.accessToken, provider);
+      return null;
+    } catch (error) {
+      return error instanceof Error ? error.message : 'Disconnect failed.';
+    }
+  }
+
   function resetAll(): void {
     data.value = createInitialData();
     corrupt.value = false;
@@ -351,6 +406,8 @@ export const usePlanner = defineStore('planner', () => {
   return {
     data,
     hydrated,
+    syncing,
+    syncMessage,
     persistError,
     corrupt,
     today,
@@ -385,6 +442,10 @@ export const usePlanner = defineStore('planner', () => {
     removeResult,
     addFourth,
     importBackup,
+    syncConnections,
+    connectWhoop,
+    sendGarminCode,
+    disconnectSync,
     resetAll,
   };
 });

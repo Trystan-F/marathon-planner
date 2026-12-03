@@ -1,0 +1,13 @@
+name = "marathon-sync"
+main = "src/index.ts"
+compatibility_date = "2026-03-01"
+
+# Create with: npx wrangler d1 create marathon-sync
+# Then replace the id below. Do not put tokens in this file.
+[[d1_databases]]
+binding = "SYNC_DB"
+database_name = "marathon-sync"
+database_id = "REPLACE_WITH_D1_DATABASE_ID"
+
+[triggers]
+crons = ["15 */6 * * *"]
