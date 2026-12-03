@@ -113,7 +113,7 @@ function saveNotes(): void {
   <article v-if="session" class="stack">
     <p class="kicker">{{ weekdayLong(session.date) }} {{ formatUkDate(session.date) }}</p>
     <div class="session-top">
-      <h1>{{ RUN_LABEL[session.type] }}</h1>
+      <h1 :class="`run-${session.type}`">{{ RUN_LABEL[session.type] }}</h1>
       <span class="pill" :class="session.priority === 'optional' ? 'pill-optional' : 'pill-core'">{{ session.priority === 'optional' ? 'Optional' : 'Core' }}</span>
     </div>
     <section class="card facts">

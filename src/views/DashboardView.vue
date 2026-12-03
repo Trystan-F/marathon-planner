@@ -94,10 +94,10 @@ const waiting = computed(() => {
         <ScoreRing label="Recovery" :value="recovery == null ? '—' : String(Math.round(recovery))" :percent="recovery" :tone="recoveryTone(recovery)" />
       </RouterLink>
       <RouterLink class="score-link" :to="{ name: 'stats', query: { focus: 'week' } }" :aria-label="weekPercent == null ? 'Week progress unavailable' : `Week ${weekPercent} percent of plan`">
-        <ScoreRing label="Week" :value="weekPercent == null ? '—' : `${weekPercent}`" :percent="weekPercent" tone="blue" />
+        <ScoreRing label="Week" :value="weekPercent == null ? '—' : `${weekPercent}`" :percent="weekPercent" tone="week" />
       </RouterLink>
       <RouterLink class="score-link" :to="{ name: 'stats', query: { focus: 'load' } }" :aria-label="weekLoad == null ? 'Training load not imported' : `Training load ${weekLoad}`">
-        <ScoreRing label="Load" :value="weekLoad == null ? '—' : String(weekLoad)" :percent="weekLoad == null ? null : Math.min(100, weekLoad)" tone="blue" />
+        <ScoreRing label="Load" :value="weekLoad == null ? '—' : String(weekLoad)" :percent="weekLoad == null ? null : Math.min(100, weekLoad)" tone="strain" />
       </RouterLink>
     </section>
 
@@ -113,7 +113,7 @@ const waiting = computed(() => {
           />
         </label>
         <RouterLink :to="{ name: 'session', params: { id: upcoming.id } }">
-          <strong>{{ RUN_LABEL[upcoming.type] }}</strong>
+          <strong :class="`run-${upcoming.type}`">{{ RUN_LABEL[upcoming.type] }}</strong>
           <small> · {{ weekdayShort(upcoming.date) }} {{ formatUkShort(upcoming.date) }}</small>
         </RouterLink>
         <span class="metric">{{ upcoming.plannedMetres != null ? formatKm(upcoming.plannedMetres) + ' km' : '—' }}</span>
@@ -132,18 +132,18 @@ const waiting = computed(() => {
     <section class="tiles">
       <RouterLink class="card trend" :to="{ name: 'stats', query: { focus: 'recovery' } }">
         <p class="kicker">Recovery</p>
-        <p class="stat-sm">{{ recovery == null ? '—' : Math.round(recovery) }}</p>
+        <p class="stat-sm glow" :class="recovery == null ? '' : recoveryTone(recovery) === 'green' ? 'tone-good' : recoveryTone(recovery) === 'yellow' ? 'tone-warn' : 'tone-bad'">{{ recovery == null ? '—' : Math.round(recovery) }}</p>
         <p class="fine">{{ recovery == null ? 'Sync WHOOP to score it' : recoveryTone(recovery) === 'green' ? 'In a good band' : recoveryTone(recovery) === 'yellow' ? 'Middle band' : 'Low band' }}</p>
       </RouterLink>
       <RouterLink class="card trend" :to="{ name: 'stats', query: { focus: 'week' } }">
         <p class="kicker">Week</p>
-        <p class="stat-sm">{{ summary ? formatKm(summary.actualRunningMetres) : '—' }}</p>
+        <p class="stat-sm glow tone-week">{{ summary ? formatKm(summary.actualRunningMetres) : '—' }}</p>
         <p class="fine">{{ summary ? `of ${formatKm(summary.plannedMetres)} km planned` : 'No week open' }}</p>
       </RouterLink>
       <RouterLink class="card trend" :to="{ name: 'stats', query: { focus: 'load' } }">
         <p class="kicker">Load</p>
-        <p class="stat-sm">{{ weekLoad ?? '—' }}</p>
-        <p class="fine">{{ days >= 0 ? days : 0 }} days · {{ goalPace }}</p>
+        <p class="stat-sm glow tone-strain">{{ weekLoad ?? '—' }}</p>
+        <p class="fine"><span class="tone-race glow">{{ days >= 0 ? days : 0 }} days</span> · {{ goalPace }}</p>
       </RouterLink>
     </section>
 

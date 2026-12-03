@@ -19,7 +19,7 @@ Chart.register(BarController, BarElement, CategoryScale, Filler, Legend, LinearS
 
 const props = defineProps<{
   labels: string[];
-  series: { label: string; values: (number | null)[]; kind?: 'line' | 'bar' }[];
+  series: { label: string; values: (number | null)[]; kind?: 'line' | 'bar'; colour?: string }[];
   invert?: boolean;
   unit?: string;
 }>();
@@ -28,7 +28,20 @@ const canvas = ref<HTMLCanvasElement | null>(null);
 const note = ref('Tap a point to read it.');
 let chart: Chart | null = null;
 
-const colours = ['#7cb3ff', '#dbeafe', '#60a5fa'];
+const fallback = ['#4db2ff', '#ffb020', '#c4a1ff', '#5ee7e0', '#3ddc84'];
+
+function colourOf(index: number): string {
+  return props.series[index]?.colour ?? fallback[index % fallback.length] ?? '#4db2ff';
+}
+
+function wash(colour: string, chart: Chart): CanvasGradient | string {
+  const area = chart.chartArea;
+  if (!area) return `${colour}66`;
+  const gradient = chart.ctx.createLinearGradient(0, area.top, 0, area.bottom);
+  gradient.addColorStop(0, `${colour}99`);
+  gradient.addColorStop(1, `${colour}14`);
+  return gradient;
+}
 
 function draw(): void {
   const node = canvas.value;
@@ -43,8 +56,9 @@ function draw(): void {
         type: series.kind === 'bar' ? 'bar' : 'line',
         label: series.label,
         data: series.values,
-        borderColor: colours[index % colours.length],
-        backgroundColor: index === 0 ? 'rgba(124, 179, 255, 0.45)' : 'rgba(219, 234, 254, 0.35)',
+        borderColor: colourOf(index),
+        backgroundColor: (context: { chart: Chart }) => wash(colourOf(index), context.chart),
+        fill: series.kind === 'bar' ? false : 'origin',
         tension: 0.25,
         spanGaps: true,
         pointRadius: 3,
