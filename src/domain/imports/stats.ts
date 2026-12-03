@@ -126,6 +126,14 @@ export function aligned(left: readonly ChartPoint[], right: readonly ChartPoint[
   }));
 }
 
+/** Latest WHOOP cycle recovery score. Garmin runs do not supply this. */
+export function latestWhoopRecovery(activities: readonly StoredActivity[]): number | null {
+  const latest = activities
+    .filter((item) => item.source === 'whoop' && item.kind === 'cycle' && item.recoveryPct != null)
+    .sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0))[0];
+  return latest?.recoveryPct ?? null;
+}
+
 export function recoverySeries(activities: readonly StoredActivity[], today: LocalDate, range: RangeId): ChartPoint[] {
   return activities
     .filter((activity) => activity.kind === 'cycle' && inRange(activity.date, today, range))

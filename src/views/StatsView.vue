@@ -106,7 +106,7 @@ async function onFiles(event: Event): Promise<void> {
       <p class="kicker">Stats</p>
       <h1>Your data, on this phone</h1>
       <p class="lede">Files stay on this phone. Garmin runs and WHOOP recovery sync through your worker.</p>
-      <button v-if="planner.data.sync.workerUrl" type="button" class="btn btn-ghost" :disabled="planner.syncing" @click="planner.syncConnections(true)">{{ planner.syncing ? 'Syncing…' : 'Sync now' }}</button>
+      <button v-if="planner.data.sync.workerUrl" type="button" class="btn btn-primary" :disabled="planner.syncing" @click="planner.syncConnections(true)">{{ planner.syncing ? 'Syncing…' : 'Sync now' }}</button>
       <p v-if="planner.syncMessage" class="fine" role="status">{{ planner.syncMessage }}</p>
     </header>
 

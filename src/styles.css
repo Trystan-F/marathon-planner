@@ -364,6 +364,7 @@ textarea { min-height: 88px; resize: vertical; }
 .ring-value { font-size: 1.55rem; font-weight: 720; letter-spacing: -0.04em; font-variant-numeric: tabular-nums; line-height: 1; }
 .ring-label { margin-top: 4px; font-size: 0.62rem; letter-spacing: 0.14em; text-transform: uppercase; color: var(--muted); font-weight: 700; }
 .trend { display: grid; gap: 4px; min-height: 88px; text-decoration: none; color: inherit; }
+.inset { background: var(--bg); border: 1px solid var(--line); border-radius: 12px; padding: 12px; display: grid; gap: 8px; }
 .rise-enter-active, .rise-leave-active { transition: opacity 0.22s ease, transform 0.22s ease; }
 .rise-enter-from { opacity: 0; transform: translateY(8px); }
 .rise-leave-to { opacity: 0; }

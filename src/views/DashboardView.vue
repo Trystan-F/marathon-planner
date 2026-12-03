@@ -9,6 +9,7 @@ import { formatDuration, formatKm, formatPace, formatUkShort, weekdayShort } fro
 import { RUN_LABEL } from '../domain/labels';
 import { paceSecondsPerKm } from '../domain/pace';
 import { runsOn } from '../domain/imports/match';
+import { latestWhoopRecovery } from '../domain/imports/stats';
 import { activeWeekStart, nextSession, summariseWeek, weekTarget } from '../domain/schedule';
 import { usePlanner } from '../stores/planner';
 
@@ -38,12 +39,7 @@ const goalPace = computed(() => {
   const pace = paceSecondsPerKm(planner.data.race.primaryGoalSeconds, planner.data.race.distanceMetres);
   return pace == null ? '—' : `${formatPace(pace)}/km`;
 });
-const recovery = computed(() => {
-  const latest = planner.data.activities
-    .filter((item) => item.recoveryPct != null)
-    .sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0))[0];
-  return latest?.recoveryPct ?? null;
-});
+const recovery = computed(() => latestWhoopRecovery(planner.data.activities));
 
 function recoveryTone(value: number | null): 'green' | 'yellow' | 'red' | 'muted' {
   if (value == null) return 'muted';
@@ -94,7 +90,7 @@ const waiting = computed(() => {
     />
 
     <section class="scores" aria-label="Scores">
-      <RouterLink class="score-link" :to="{ name: 'stats', query: { focus: 'recovery' } }" :aria-label="recovery == null ? 'Recovery not imported' : `Recovery ${Math.round(recovery)} percent`">
+      <RouterLink class="score-link" :to="{ name: 'stats', query: { focus: 'recovery' } }" :aria-label="recovery == null ? 'WHOOP recovery not synced yet' : `WHOOP recovery ${Math.round(recovery)} percent`">
         <ScoreRing label="Recovery" :value="recovery == null ? '—' : String(Math.round(recovery))" :percent="recovery" :tone="recoveryTone(recovery)" />
       </RouterLink>
       <RouterLink class="score-link" :to="{ name: 'stats', query: { focus: 'week' } }" :aria-label="weekPercent == null ? 'Week progress unavailable' : `Week ${weekPercent} percent of plan`">
@@ -137,7 +133,7 @@ const waiting = computed(() => {
       <RouterLink class="card trend" :to="{ name: 'stats', query: { focus: 'recovery' } }">
         <p class="kicker">Recovery</p>
         <p class="stat-sm">{{ recovery == null ? '—' : Math.round(recovery) }}</p>
-        <p class="fine">{{ recovery == null ? 'Import WHOOP to score it' : recoveryTone(recovery) === 'green' ? 'In a good band' : recoveryTone(recovery) === 'yellow' ? 'Middle band' : 'Low band' }}</p>
+        <p class="fine">{{ recovery == null ? 'Sync WHOOP to score it' : recoveryTone(recovery) === 'green' ? 'In a good band' : recoveryTone(recovery) === 'yellow' ? 'Middle band' : 'Low band' }}</p>
       </RouterLink>
       <RouterLink class="card trend" :to="{ name: 'stats', query: { focus: 'week' } }">
         <p class="kicker">Week</p>
