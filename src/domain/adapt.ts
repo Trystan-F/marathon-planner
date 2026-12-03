@@ -42,7 +42,7 @@ export function toEngineInput(data: AppData, today: LocalDate): EngineInput {
     commitments: data.commitments,
     overrides: data.overrides,
     crossTraining: data.crossTraining,
-    checkIns: data.checkIns,
+    checkIns: Array.isArray(data.checkIns) ? data.checkIns : [],
   };
 }
 
@@ -59,10 +59,8 @@ export function findActiveFlags(input: EngineInput): ActiveFlags | null {
     const symptoms = (log.symptoms ?? []).filter(isKnownSymptom);
     if (symptoms.length > 0) events.push({ date: log.date, symptoms, resolved: false });
   }
-  for (const check of input.checkIns) {
-    if (check.symptomStatus === 'resolved') events.push({ date: check.date, symptoms: [], resolved: true });
-    else if (check.symptoms.length > 0) events.push({ date: check.date, symptoms: check.symptoms.filter(isKnownSymptom), resolved: false });
-  }
+  // Daily check-ins are no longer collected. Stored rows stay on the device and are ignored,
+  // so a missing check-in, or an old one, does not change prescriptions or safety flags.
   events.sort((a, b) => {
     if (a.date !== b.date) return a.date < b.date ? -1 : 1;
     if (a.resolved === b.resolved) return 0;
@@ -464,16 +462,6 @@ function hardCrossBefore(input: EngineInput, date: LocalDate): boolean {
   );
 }
 
-function poorRecovery(input: EngineInput, date: LocalDate): boolean {
-  const from = addDays(date, -1);
-  return input.checkIns.some(
-    (item) =>
-      item.date >= from &&
-      item.date <= date &&
-      (item.feel === 'tired' || item.feel === 'unwell' || item.sleep === 'poor'),
-  );
-}
-
 function shorten(session: PlannedSession): number {
   const planned = session.plannedMetres ?? 5000;
   const scaled = Math.round((planned * 0.6) / 1000) * 1000;
@@ -485,12 +473,9 @@ function intensityProposal(input: EngineInput, future: PlannedSession[]): Propos
   for (const session of future) {
     if (!DEMANDING.has(session.type)) continue;
     const hard = hardCrossBefore(input, session.date);
-    const tired = poorRecovery(input, session.date);
-    if (!hard && !tired) continue;
+    if (!hard) continue;
     const metres = shorten(session);
-    const why = hard
-      ? 'Padel, tennis or gym was logged as hard around this session.'
-      : 'Recovery the day of or before this session was poor.';
+    const why = 'Padel, tennis or gym was logged as hard around this session.';
     const note = `${why} It becomes an easy ${formatKm(metres)} km rather than a quality session. The long run stays on its own day.`;
     const after = easyReplacement(session, metres, 'easy', note, input);
     after.date = session.date;
@@ -502,7 +487,7 @@ function intensityProposal(input: EngineInput, future: PlannedSession[]): Propos
     rule: 'intensity',
     title: 'Make the quality day easy',
     reason:
-      'One hard running session is enough in a week, and it should not follow a hard padel or tennis day or a poor night. This does not move the hard work to Friday.',
+      'One hard running session is enough in a week, and it should not follow a hard padel or tennis day. This does not move the hard work to Friday.',
     needsMedicalConfirmation: false,
     changes,
     sessions: input.sessions,
@@ -556,9 +541,6 @@ function longRunProposal(input: EngineInput): Proposal | null {
   const hardBefore = input.crossTraining.some(
     (item) => item.intensity === 'hard' && item.date < next.date && item.date >= addDays(next.date, -2),
   );
-  const unwell = input.checkIns.some(
-    (item) => item.feel === 'unwell' && item.date <= input.today && item.date >= addDays(input.today, -3),
-  );
   const taper = phaseOf(input, next) === 'taper' || phaseOf(input, next) === 'race';
   const source = tolerated.source === 'log'
     ? `the ${formatKm(tolerated.metres)} km you logged`
@@ -569,7 +551,7 @@ function longRunProposal(input: EngineInput): Proposal | null {
   if (rpeHigh && last) {
     target = snapDown(Math.min(planned, last.actualMetres));
     reason = `The last long run was RPE ${last.rpe}/10 and symptom-light. Repeat about ${formatKm(target)} km instead of stepping up, and drop any fast finish.`;
-  } else if (missed || skiBefore || hardBefore || unwell || taper) {
+  } else if (missed || skiBefore || hardBefore || taper) {
     target = snapDown(Math.min(planned, tolerated.metres));
     if (missed) {
       reason = `The missed long run is not carried forward and its kilometres are not added to the next one. Hold at ${formatKm(target)} km, based on ${source}.`;
@@ -577,8 +559,6 @@ function longRunProposal(input: EngineInput): Proposal | null {
       reason = `After travel or skiing, the next long run holds at ${formatKm(target)} km from ${source}, rather than jumping to the calendar target.`;
     } else if (taper) {
       reason = `Taper weeks do not catch up. The long run stays at or under ${formatKm(target)} km.`;
-    } else if (unwell) {
-      reason = `You logged feeling unwell. The next long run holds at ${formatKm(target)} km.`;
     } else {
       reason = `Hard cross-training sits close to this long run. Hold at ${formatKm(target)} km rather than extending.`;
     }

@@ -19,6 +19,8 @@ export const router = createRouter({
     { path: '/log/session/:sessionId', name: 'log-session', component: LogView },
     { path: '/log/edit/:logId', name: 'log-edit', component: LogView },
     { path: '/progress', name: 'progress', component: ProgressView },
+    { path: '/stats', name: 'stats', component: () => import('./views/StatsView.vue') },
+    { path: '/activity/:id', name: 'activity', component: () => import('./views/ActivityView.vue') },
     { path: '/settings', name: 'settings', component: SettingsView },
     { path: '/:pathMatch(.*)*', redirect: { name: 'today' } },
   ],

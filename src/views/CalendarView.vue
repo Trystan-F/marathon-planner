@@ -2,7 +2,7 @@
 import { computed, reactive, ref } from 'vue';
 import { RouterLink } from 'vue-router';
 import { addDays, isValidDate, weekdayIndex } from '../domain/dates';
-import { formatKm, formatUkDate, weekdayShort } from '../domain/format';
+import { formatKm, formatUkDate, formatUkShort, weekdayShort } from '../domain/format';
 import { uid } from '../domain/ids';
 import { PHASE_LABEL, RUN_LABEL, sessionStatusLabel } from '../domain/labels';
 import { activeWeekStart, moveWarnings, sessionsInWeek, summariseWeek, weekTarget } from '../domain/schedule';
@@ -185,7 +185,7 @@ const maxPlanned = computed(() => Math.max(1, ...blockWeeks.value.map((item) => 
           @drop.prevent="onDrop(date)"
         >
           <div class="day-label">
-            <strong>{{ weekdayShort(date) }} {{ formatUkDate(date) }}</strong>
+            <strong>{{ weekdayShort(date) }} {{ formatUkShort(date) }}</strong>
             <span v-if="date === planner.today" class="fine">Today</span>
           </div>
           <p v-for="item in commitmentsFor(date)" :key="item.id" class="commit-line">{{ item.label }}</p>

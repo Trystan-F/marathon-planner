@@ -8,6 +8,7 @@ const planner = usePlanner();
 const showNav = computed(() => planner.data.onboarded && route.name !== 'onboarding');
 
 function current(name: string): 'page' | undefined {
+  if (name === 'stats' && (route.name === 'stats' || route.name === 'activity')) return 'page';
   return route.name === name ? 'page' : undefined;
 }
 </script>
@@ -29,6 +30,7 @@ function current(name: string): 'page' | undefined {
       </div>
       <RouterLink :to="{ name: 'today' }" :aria-current="current('today')">Today</RouterLink>
       <RouterLink :to="{ name: 'calendar' }" :aria-current="current('calendar')">Plan</RouterLink>
+      <RouterLink :to="{ name: 'stats' }" :aria-current="current('stats')">Stats</RouterLink>
       <RouterLink :to="{ name: 'progress' }" :aria-current="current('progress')">Progress</RouterLink>
       <RouterLink :to="{ name: 'settings' }" :aria-current="current('settings')">Settings</RouterLink>
     </nav>

@@ -7,6 +7,9 @@ import { uid } from '../domain/ids';
 import { createInitialData } from '../domain/initial';
 import { assessReadiness } from '../domain/readiness';
 import { tickSession, untickSession } from '../domain/completion';
+import type { ImportFile } from '../domain/imports/activity';
+import { applyActivityMatch, matchKey, suggestMatches, undoActivityApplication } from '../domain/imports/match';
+import { mergeActivities } from '../domain/imports/merge';
 import { addOptionalEasyRun, setWeekMode } from '../domain/schedule';
 import { createBrowserStore, readAppData, writeAppData, type KeyValueStore } from '../domain/storage';
 import type {
@@ -19,7 +22,6 @@ import type {
   PlanChange,
   Proposal,
   RaceResult,
-  RecoveryCheckIn,
   RunLog,
 } from '../domain/types';
 
@@ -74,6 +76,14 @@ export const usePlanner = defineStore('planner', () => {
   );
   const flags = computed(() => findActiveFlags(engineInput.value));
   const readiness = computed(() => assessReadiness(engineInput.value));
+  const activityMatches = computed(() =>
+    suggestMatches(
+      data.value.activities,
+      data.value.sessions,
+      data.value.activityApplications,
+      data.value.dismissedActivityMatches,
+    ),
+  );
 
   watch(
     data,
@@ -253,8 +263,48 @@ export const usePlanner = defineStore('planner', () => {
     data.value.crossTraining = data.value.crossTraining.filter((item) => item.id !== id);
   }
 
-  function addCheckIn(entry: RecoveryCheckIn): void {
-    data.value.checkIns.push(entry);
+  async function importActivityFiles(files: readonly ImportFile[]): Promise<{ added: number; updated: number; skipped: number; warnings: string[] }> {
+    const { readImportFiles } = await import('../domain/imports/readFiles');
+    const result = await readImportFiles(files, (key) => uid(`act-${key.slice(0, 24)}`));
+    const merged = mergeActivities(data.value.activities, result.activities);
+    data.value.activities = merged.activities;
+    return { added: merged.added, updated: merged.updated, skipped: merged.skipped, warnings: result.warnings };
+  }
+
+  function confirmActivityMatch(activityId: string, sessionId: string): string | null {
+    const activity = data.value.activities.find((item) => item.id === activityId);
+    if (!activity) return 'That activity is not on this device.';
+    const before = data.value.sessions.find((item) => item.id === sessionId)?.plannedMetres;
+    const applied = applyActivityMatch({
+      sessions: data.value.sessions,
+      logs: data.value.logs,
+      activity,
+      sessionId,
+      logId: uid('log'),
+      at: new Date().toISOString(),
+      applicationId: uid('link'),
+    });
+    if (!applied) return 'That session cannot take this run.';
+    const after = applied.sessions.find((item) => item.id === sessionId)?.plannedMetres;
+    if (before !== after) return 'The planned distance would have changed, so nothing was saved.';
+    data.value.sessions = applied.sessions;
+    data.value.logs = applied.logs;
+    data.value.activityApplications.unshift(applied.application);
+    return null;
+  }
+
+  function dismissActivityMatch(activityId: string, sessionId: string): void {
+    const key = matchKey(activityId, sessionId);
+    if (!data.value.dismissedActivityMatches.includes(key)) data.value.dismissedActivityMatches.push(key);
+  }
+
+  function undoActivityMatch(applicationId: string): void {
+    const application = data.value.activityApplications.find((item) => item.id === applicationId);
+    if (!application || application.undone) return;
+    const restored = undoActivityApplication(data.value.sessions, data.value.logs, application);
+    data.value.sessions = restored.sessions;
+    data.value.logs = restored.logs;
+    application.undone = true;
   }
 
   function addCommitment(entry: Commitment): void {
@@ -307,6 +357,7 @@ export const usePlanner = defineStore('planner', () => {
     proposals,
     flags,
     readiness,
+    activityMatches,
     hydrate,
     flush,
     completeOnboarding,
@@ -324,7 +375,10 @@ export const usePlanner = defineStore('planner', () => {
     removeOverride,
     addCross,
     removeCross,
-    addCheckIn,
+    importActivityFiles,
+    confirmActivityMatch,
+    dismissActivityMatch,
+    undoActivityMatch,
     addCommitment,
     removeCommitment,
     addResult,

@@ -27,7 +27,7 @@ Open the URL Vite prints. The first screen asks you to confirm the race and reco
 |---|---|
 | `npm run dev` | Vite dev server |
 | `npm run typecheck` | `vue-tsc` in strict mode |
-| `npm test` | Vitest unit tests for planning, rescheduling, fuel and backup |
+| `npm test` | Vitest unit tests for planning, rescheduling, fuel, backup and file import |
 | `npm run build` | Production build in `dist/` |
 | `npm run preview` | Serve the production build |
 
@@ -48,7 +48,7 @@ Pages source is **GitHub Actions** (`.github/workflows/pages.yml`). You can star
 ```
 src/domain/     Pure planning code and tests. No Vue.
 src/stores/     Pinia store. Loads and saves one AppData document.
-src/views/      Screens: setup, today, calendar, session, log, progress, settings.
+src/views/      Screens: setup, today, calendar, session, log, progress, stats, settings.
 src/components/ Shell, workout steps, suggestions, mileage chart.
 ```
 
@@ -66,14 +66,42 @@ src/components/ Shell, workout steps, suggestions, mileage chart.
 - Missed kilometres are not added to another day.
 - Pending, unknown, restricted or absent clearance blocks strenuous prescriptions and long-run progression. You can still log what you did.
 - Chest pain, fainting, severe breathlessness, sustained palpitations and exertional dizziness stop automatic prescriptions and show UK urgent-help guidance, including 999 when the symptom is an emergency.
-- Hard padel, tennis or a poor recovery can turn Wednesday easy. A hard Friday is not stacked in front of a Saturday long run.
+- Hard padel, tennis or gym can turn Wednesday easy. A hard Friday is not stacked in front of a Saturday long run. There is no daily check-in. A missing check-in changes nothing, and older check-in rows stored on the device are kept but ignored. Symptoms on a run log still stop prescriptions.
 - Travel and ski blocks are cutback weeks. Taper weeks do not catch up.
 - Hiking and skiing kilometres are cross-training, not running. Chip time and GPS time are separate fields.
 - A fourth run exists only if you turn it on and add it yourself.
 
 ## Known limitations
 
-- No Garmin, WHOOP, GPX, FIT or calendar connection. Workout copy is plain text you paste yourself. Nothing is sent to a watch.
+- Garmin and WHOOP data can be imported from files you download yourself. The files stay in IndexedDB on this device and are not uploaded. Live Garmin, WHOOP and Strava sync is not built; the import layer has a slot for it. Workout copy is still plain text. Nothing is sent to a watch.
+- The activities CSV does not include splits. Splits come from a FIT file. Garmin often downloads that FIT inside a zip; unzip it first.
+
+## Import Garmin and WHOOP
+
+Set Garmin Connect and WHOOP to metric units before you export, so distances stay in kilometres.
+
+**Garmin activities CSV**
+
+1. In a browser, sign in at [connect.garmin.com](https://connect.garmin.com).
+2. Open **Activities**, then **All Activities**. Filter to running if you want a smaller file.
+3. Scroll until the runs you care about have loaded. Export CSV only includes rows the list has loaded.
+4. Choose **Export CSV** at the top right.
+5. In the app, open **Stats** and choose that CSV.
+
+**One Garmin activity, with splits**
+
+1. Open the activity on connect.garmin.com (Safari on iPhone; the Connect app does not export files).
+2. Use the gear icon and choose **Export Original**.
+3. Unzip the download and import the `.fit` file on the Stats screen.
+
+**WHOOP**
+
+1. Open the WHOOP app and tap **More**.
+2. On iPhone open **App Settings**, then **Data Export**. On Android open **Data Export**.
+3. Confirm the email and create the export. WHOOP emails a link, often within a day, and the link expires after about a week.
+4. Download the zip and import `physiological_cycles.csv`, `sleeps.csv` and `workouts.csv`. Journal entries are ignored.
+
+Imported runs that fall on a planned day are offered as a match. Nothing is written onto the plan until you confirm, and the planned distance is left as it is.
 - No accounts, cloud sync, or AI-written plans. The rules engine is deterministic.
 - Fuel, pace and readiness notes are planning reminders, not medical, dietetic or coaching clearance.
 - Heart rate is whatever you type. It is not interpreted as rhythm, safety or a fitness ceiling.
