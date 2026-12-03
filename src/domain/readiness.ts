@@ -1,5 +1,5 @@
 import { addDays } from './dates';
-import { formatKm, formatPace } from './format';
+import { formatKm, formatPaceWithSpeed } from './format';
 import { paceSecondsPerKm } from './pace';
 import type { EngineInput } from './adapt';
 import { lastToleratedLongRun } from './adapt';
@@ -105,7 +105,7 @@ export function comparableEasyRuns(input: EngineInput, caveat: string): Comparab
       const pace = paceSecondsPerKm(log.elapsedSeconds, log.actualMetres);
       return {
         date: log.date,
-        paceLabel: pace == null ? '—' : `${formatPace(pace)}/km`,
+        paceLabel: pace == null ? '—' : formatPaceWithSpeed(pace),
         averageHR: log.averageHR ?? null,
         rpe: log.rpe ?? null,
         caveat,

@@ -51,6 +51,47 @@ export function formatPace(secPerKm: number, decimals = 0): string {
   return `${m}:${s.toFixed(decimals).padStart(width, '0')}`;
 }
 
+/**
+ * Kilometres per hour from seconds per kilometre.
+ * km/h = 60 / minutes-per-km, rounded to one decimal.
+ */
+export function kmhFromSecPerKm(secPerKm: number): number | null {
+  if (!Number.isFinite(secPerKm) || secPerKm <= 0) return null;
+  const kmh = 60 / (secPerKm / 60);
+  if (!Number.isFinite(kmh) || kmh <= 0) return null;
+  return Math.round(kmh * 10) / 10;
+}
+
+export function formatKmh(secPerKm: number): string | null {
+  const kmh = kmhFromSecPerKm(secPerKm);
+  return kmh == null ? null : `${kmh.toFixed(1)} km/h`;
+}
+
+/** Pace range as printed, fast end then slow end: 5:30–5:50/km. */
+export function formatPaceRangeLabel(fastSecPerKm: number, slowSecPerKm: number): string {
+  return `${formatPace(fastSecPerKm)}–${formatPace(slowSecPerKm)}/km`;
+}
+
+/**
+ * Speed for the same ends as the pace range. 5:30–5:50/km is 10.9–10.3 km/h,
+ * so each speed sits with the pace it came from.
+ */
+export function formatKmhRange(fastSecPerKm: number, slowSecPerKm: number): string | null {
+  const fast = kmhFromSecPerKm(fastSecPerKm);
+  const slow = kmhFromSecPerKm(slowSecPerKm);
+  if (fast == null || slow == null) return null;
+  if (fast === slow) return `${fast.toFixed(1)} km/h`;
+  return `${fast.toFixed(1)}–${slow.toFixed(1)} km/h`;
+}
+
+/** Tooltip and other plain-text pace lines. Invalid pace stays as an em dash. */
+export function formatPaceWithSpeed(secPerKm: number): string {
+  const pace = formatPace(secPerKm);
+  const speed = formatKmh(secPerKm);
+  if (pace === '—') return '—';
+  return speed == null ? `${pace}/km` : `${pace}/km · ${speed}`;
+}
+
 export function formatKm(metres: number, digits = 1): string {
   if (!Number.isFinite(metres)) return '—';
   return (metres / 1000).toFixed(digits);

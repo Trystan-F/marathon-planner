@@ -22,6 +22,7 @@ const props = defineProps<{
   series: { label: string; values: (number | null)[]; kind?: 'line' | 'bar'; colour?: string }[];
   invert?: boolean;
   unit?: string;
+  formatValue?: (value: number) => string;
 }>();
 
 const canvas = ref<HTMLCanvasElement | null>(null);
@@ -41,6 +42,12 @@ function wash(colour: string, chart: Chart): CanvasGradient | string {
   gradient.addColorStop(0, `${colour}99`);
   gradient.addColorStop(1, `${colour}14`);
   return gradient;
+}
+
+function present(value: number): string {
+  const custom = props.formatValue?.(value);
+  if (custom) return custom;
+  return `${value}${props.unit ? ` ${props.unit}` : ''}`;
 }
 
 function draw(): void {
@@ -77,14 +84,23 @@ function draw(): void {
           .map((series) => {
             const value = series.values[hit.index];
             if (value == null) return null;
-            return `${series.label} ${value}${props.unit ? ` ${props.unit}` : ''}`;
+            return `${series.label} ${present(value)}`;
           })
           .filter((item): item is string => item != null);
         note.value = bits.length > 0 ? `${label}: ${bits.join(' · ')}` : `${label}: no value`;
       },
       plugins: {
         legend: { labels: { color: '#d5dee8', boxWidth: 12, font: { size: 12 } } },
-        tooltip: { enabled: true },
+        tooltip: {
+          enabled: true,
+          callbacks: {
+            label: (item) => {
+              const value = item.parsed.y;
+              if (value == null || Number.isNaN(value)) return `${item.dataset.label ?? ''}: —`;
+              return `${item.dataset.label ?? ''}: ${present(value)}`;
+            },
+          },
+        },
       },
       scales: {
         x: {
@@ -103,7 +119,7 @@ function draw(): void {
 }
 
 onMounted(draw);
-watch(() => [props.labels.join('|'), props.invert, props.unit, JSON.stringify(props.series)], draw);
+watch(() => [props.labels.join('|'), props.invert, props.unit, Boolean(props.formatValue), JSON.stringify(props.series)], draw);
 onBeforeUnmount(() => {
   chart?.destroy();
 });

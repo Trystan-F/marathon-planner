@@ -1,5 +1,5 @@
 import { addDays, weekStartMonday } from '../dates';
-import { formatKm, formatPace, formatUkShort } from '../format';
+import { formatKm, formatKmh, formatPace, formatUkShort } from '../format';
 import type { LocalDate, PlannedSession, RunLog } from '../types';
 import type { StoredActivity } from './activity';
 import { isRunning } from './match';
@@ -16,7 +16,7 @@ export type RunSample = {
   effort: 'easy' | 'tempo' | 'long';
 };
 
-export type StatTile = { label: string; value: string; hint: string };
+export type StatTile = { label: string; value: string; hint: string; speed?: string };
 
 export type ChartPoint = { label: string; values: (number | null)[] };
 
@@ -64,6 +64,12 @@ export function collectRuns(
   return samples.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
 }
 
+function tileSpeed(sample: RunSample | null): { speed: string } | Record<string, never> {
+  if (!sample) return {};
+  const speed = formatKmh(sample.paceSecPerKm);
+  return speed ? { speed } : {};
+}
+
 export function summaryTiles(samples: readonly RunSample[], today: LocalDate): StatTile[] {
   const metres = samples.reduce((sum, sample) => sum + sample.metres, 0);
   const seconds = samples.reduce((sum, sample) => sum + sample.seconds, 0);
@@ -75,8 +81,8 @@ export function summaryTiles(samples: readonly RunSample[], today: LocalDate): S
     { label: 'Distance', value: `${formatKm(metres)} km`, hint: `${samples.length} runs` },
     { label: 'Time', value: hours(seconds), hint: 'moving and elapsed as imported' },
     { label: 'Longest', value: longest ? `${formatKm(longest.metres)} km` : '—', hint: longest ? formatUkShort(longest.date) : 'No run in range' },
-    { label: 'Fastest 5K', value: five ? `${formatPace(five.paceSecPerKm)}/km` : '—', hint: five ? formatUkShort(five.date) : 'No run near 5 km' },
-    { label: 'Fastest 10K', value: ten ? `${formatPace(ten.paceSecPerKm)}/km` : '—', hint: ten ? formatUkShort(ten.date) : 'No run near 10 km' },
+    { label: 'Fastest 5K', value: five ? `${formatPace(five.paceSecPerKm)}/km` : '—', ...tileSpeed(five), hint: five ? formatUkShort(five.date) : 'No run near 5 km' },
+    { label: 'Fastest 10K', value: ten ? `${formatPace(ten.paceSecPerKm)}/km` : '—', ...tileSpeed(ten), hint: ten ? formatUkShort(ten.date) : 'No run near 10 km' },
     { label: 'Streak', value: `${streak.current} wks`, hint: `Best ${streak.best}` },
   ];
 }

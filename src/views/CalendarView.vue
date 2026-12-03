@@ -1,8 +1,10 @@
 <script setup lang="ts">
 import { computed, reactive, ref } from 'vue';
 import { RouterLink } from 'vue-router';
+import PaceText from '../components/PaceText.vue';
 import { addDays, isValidDate, weekdayIndex } from '../domain/dates';
 import { formatKm, formatUkDate, formatUkShort, weekdayShort } from '../domain/format';
+import { primaryPace } from '../domain/workout';
 import { uid } from '../domain/ids';
 import { PHASE_LABEL, RUN_LABEL, sessionStatusLabel } from '../domain/labels';
 import { activeWeekStart, moveWarnings, sessionsInWeek, summariseWeek, weekTarget } from '../domain/schedule';
@@ -207,9 +209,12 @@ const maxPlanned = computed(() => Math.max(1, ...blockWeeks.value.map((item) => 
               />
             </label>
             <RouterLink :to="{ name: 'session', params: { id: session.id } }">
-              <strong :class="`run-${session.type}`">{{ RUN_LABEL[session.type] }}</strong>
-              <small v-if="session.priority === 'optional'"> · optional</small>
-              <small v-else-if="session.status === 'skipped'"> · {{ sessionStatusLabel(session.status, session.skipReason) }}</small>
+              <span>
+                <strong :class="`run-${session.type}`">{{ RUN_LABEL[session.type] }}</strong>
+                <small v-if="session.priority === 'optional'"> · optional</small>
+                <small v-else-if="session.status === 'skipped'"> · {{ sessionStatusLabel(session.status, session.skipReason) }}</small>
+              </span>
+              <PaceText v-if="primaryPace(session.steps)" :fast="primaryPace(session.steps)?.fastSecPerKm" :slow="primaryPace(session.steps)?.slowSecPerKm" />
             </RouterLink>
             <span class="metric">{{ session.plannedMetres != null ? formatKm(session.plannedMetres) + ' km' : '—' }}</span>
           </div>
@@ -230,6 +235,7 @@ const maxPlanned = computed(() => Math.max(1, ...blockWeeks.value.map((item) => 
         <p class="fine">{{ formatKm(item.summary.plannedMetres) }} km planned · {{ formatKm(item.summary.actualRunningMetres) }} km run · {{ item.summary.completedRunCount }}/{{ item.summary.targetRuns }} runs</p>
         <p v-for="session in item.sessions" :key="session.id" class="fine">
           <RouterLink :class="`run-${session.type}`" :to="{ name: 'session', params: { id: session.id } }">{{ weekdayShort(session.date) }} {{ RUN_LABEL[session.type] }}</RouterLink>
+          <PaceText v-if="primaryPace(session.steps)" :fast="primaryPace(session.steps)?.fastSecPerKm" :slow="primaryPace(session.steps)?.slowSecPerKm" />
           · {{ sessionStatusLabel(session.status, session.skipReason) }}
         </p>
       </article>

@@ -3,7 +3,7 @@ import { ref } from 'vue';
 import ConnectionsCard from '../components/ConnectionsCard.vue';
 import { serializeAppData, workoutsCsv } from '../domain/backup';
 import { isValidDate } from '../domain/dates';
-import { formatDuration, formatPace, formatUkDate, parseClock } from '../domain/format';
+import { formatDuration, formatKmh, formatPace, formatUkDate, parseClock } from '../domain/format';
 import { uid } from '../domain/ids';
 import { PACE_PRESET_LABEL, PACE_PRESET_ORDER, paceRangeIsSane } from '../domain/pace';
 import { usePlanner } from '../stores/planner';
@@ -242,11 +242,11 @@ function setGel(value: string): void {
         <p class="fine">{{ planner.data.profile.pacePresets[name].cue }}</p>
         <div class="grid-2">
           <label class="field">
-            <span>Fast {{ formatPace(planner.data.profile.pacePresets[name].pace.fastSecPerKm) }}</span>
+            <span>Fast {{ formatPace(planner.data.profile.pacePresets[name].pace.fastSecPerKm) }} <span class="pace-kmh">{{ formatKmh(planner.data.profile.pacePresets[name].pace.fastSecPerKm) }}</span></span>
             <input :value="formatPace(planner.data.profile.pacePresets[name].pace.fastSecPerKm)" @change="updatePace(name, 'fastSecPerKm', ($event.target as HTMLInputElement).value)" />
           </label>
           <label class="field">
-            <span>Slow {{ formatPace(planner.data.profile.pacePresets[name].pace.slowSecPerKm) }}</span>
+            <span>Slow {{ formatPace(planner.data.profile.pacePresets[name].pace.slowSecPerKm) }} <span class="pace-kmh">{{ formatKmh(planner.data.profile.pacePresets[name].pace.slowSecPerKm) }}</span></span>
             <input :value="formatPace(planner.data.profile.pacePresets[name].pace.slowSecPerKm)" @change="updatePace(name, 'slowSecPerKm', ($event.target as HTMLInputElement).value)" />
           </label>
         </div>

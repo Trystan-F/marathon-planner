@@ -56,6 +56,8 @@ describe('workout arithmetic', () => {
     expect(text).toMatch(/estimate/i);
     expect(text).toMatch(/between reps only/i);
     expect(text).toMatch(/Nothing is sent to a watch/i);
+    expect(text).not.toMatch(/km\/h/);
+    expect(text).toMatch(/4:20–4:30\/km/);
     const totals = estimateWorkout(threshold?.steps ?? []);
     expect(totals.recoveryCount).toBe(2);
     expect(totals.recoveryMetres).toBeCloseTo(2 * (120 / 360) * 1000, 5);
