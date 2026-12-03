@@ -4,10 +4,12 @@ import { RouterLink, useRoute } from 'vue-router';
 import { isValidDate } from '../domain/dates';
 import { estimatedSessionSeconds } from '../domain/completion';
 import { breakfastReminder, estimateFuel, fuelBand, waterReminder } from '../domain/fuel';
-import { formatDuration, formatKm, formatPace, formatUkDate, weekdayLong } from '../domain/format';
+import PaceText from '../components/PaceText.vue';
+import { formatDuration, formatKm, formatUkDate, weekdayLong } from '../domain/format';
 import { RUN_LABEL, sessionStatusLabel } from '../domain/labels';
+import { paceSecondsPerKm } from '../domain/pace';
 import { moveWarnings } from '../domain/schedule';
-import { describeStep, workoutToPlainText } from '../domain/workout';
+import { primaryPace, stepParts, workoutToPlainText } from '../domain/workout';
 import { usePlanner } from '../stores/planner';
 import type { WorkoutStep } from '../domain/types';
 
@@ -22,16 +24,7 @@ const session = computed(() => planner.data.sessions.find((item) => item.id === 
 const logs = computed(() => planner.data.logs.filter((log) => log.sessionId === session.value?.id));
 const done = computed(() => session.value?.status === 'completed' || session.value?.status === 'partial');
 const detailLogId = computed(() => logs.value[0]?.id);
-const paceLabel = computed(() => {
-  const current = session.value;
-  if (!current) return '—';
-  for (const block of current.steps) {
-    const steps = block.kind === 'repeat' ? block.steps : [block];
-    const paced = steps.find((step) => step.kind === 'work' && step.pace) ?? steps.find((step) => step.pace);
-    if (paced?.pace) return `${formatPace(paced.pace.fastSecPerKm)}–${formatPace(paced.pace.slowSecPerKm)}/km`;
-  }
-  return '—';
-});
+const pace = computed(() => (session.value ? primaryPace(session.value.steps) : null));
 const durationLabel = computed(() => (session.value ? formatDuration(estimatedSessionSeconds(session.value)) : '—'));
 
 watch(session, (value) => {
@@ -66,8 +59,16 @@ const fuel = computed(() => {
   });
 });
 
-function stepLine(step: WorkoutStep): string {
-  return describeStep({ ...step, notes: undefined });
+function lead(step: WorkoutStep): string {
+  return stepParts(step, false).lead;
+}
+
+function tail(step: WorkoutStep): string {
+  return stepParts(step, false).tail;
+}
+
+function logPace(metres: number, seconds: number): number | null {
+  return paceSecondsPerKm(seconds, metres);
 }
 
 function printPage(): void {
@@ -118,7 +119,7 @@ function saveNotes(): void {
     </div>
     <section class="card facts">
       <div><span>Distance</span><strong>{{ session.plannedMetres != null ? formatKm(session.plannedMetres) + ' km' : '—' }}</strong></div>
-      <div><span>Pace</span><strong>{{ paceLabel }}</strong></div>
+      <div><span>Pace</span><strong><PaceText v-if="pace" :fast="pace.fastSecPerKm" :slow="pace.slowSecPerKm" /><template v-else>—</template></strong></div>
       <div><span>Time</span><strong>{{ durationLabel }}</strong></div>
       <div><span>Status</span><strong>{{ sessionStatusLabel(session.status, session.skipReason) }}</strong></div>
     </section>
@@ -126,11 +127,20 @@ function saveNotes(): void {
       <div v-for="block in session.steps" :key="block.id" class="step-group">
         <template v-if="block.kind === 'repeat'">
           <h3>Main set · {{ block.count }} ×</h3>
-          <p v-for="step in block.steps" :key="step.id">{{ stepLine(step) }}<template v-if="block.omitFinalRecovery && step.kind === 'recovery'"> · between reps</template></p>
+          <p v-for="step in block.steps" :key="step.id">
+            {{ lead(step) }}
+            <template v-if="step.pace"> · <PaceText :fast="step.pace.fastSecPerKm" :slow="step.pace.slowSecPerKm" /></template>
+            <template v-if="tail(step)"> · {{ tail(step) }}</template>
+            <template v-if="block.omitFinalRecovery && step.kind === 'recovery'"> · between reps</template>
+          </p>
         </template>
         <template v-else>
           <h3>{{ block.kind === 'warm-up' ? 'Warm-up' : block.kind === 'cool-down' ? 'Cool-down' : 'Main set' }}</h3>
-          <p>{{ stepLine(block) }}</p>
+          <p>
+            {{ lead(block) }}
+            <template v-if="block.pace"> · <PaceText :fast="block.pace.fastSecPerKm" :slow="block.pace.slowSecPerKm" /></template>
+            <template v-if="tail(block)"> · {{ tail(block) }}</template>
+          </p>
         </template>
       </div>
     </section>
@@ -187,7 +197,11 @@ function saveNotes(): void {
     <section v-if="logs.length" class="card stack">
       <h2>Logged</h2>
       <article v-for="log in logs" :key="log.id">
-        <p>{{ formatKm(log.actualMetres) }} km in {{ formatDuration(log.elapsedSeconds) }}<template v-if="log.rpe != null"> · RPE {{ log.rpe }}</template></p>
+        <p>
+          {{ formatKm(log.actualMetres) }} km in {{ formatDuration(log.elapsedSeconds) }}
+          <template v-if="logPace(log.actualMetres, log.elapsedSeconds) != null"> · <PaceText :seconds="logPace(log.actualMetres, log.elapsedSeconds)" /></template>
+          <template v-if="log.rpe != null"> · RPE {{ log.rpe }}</template>
+        </p>
         <p v-if="log.notes" class="fine">{{ log.notes }}</p>
         <RouterLink class="btn btn-tertiary btn-stretch" :to="{ name: 'log-edit', params: { logId: log.id } }">Edit log</RouterLink>
       </article>

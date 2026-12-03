@@ -3,7 +3,8 @@ import { computed, nextTick, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import { RouterLink } from 'vue-router';
 import TrendChart from '../components/TrendChart.vue';
-import { formatKm, formatPace, formatUkDate, formatUkShort } from '../domain/format';
+import PaceText from '../components/PaceText.vue';
+import { formatKm, formatPaceWithSpeed, formatUkDate, formatUkShort } from '../domain/format';
 import {
   aligned,
   collectRuns,
@@ -139,7 +140,7 @@ async function onFiles(event: Event): Promise<void> {
         <p>
           <strong>{{ formatUkDate(match.activity.date) }}</strong>
           {{ match.activity.name }} · {{ formatKm(match.activity.distanceMetres ?? 0) }} km
-          <template v-if="match.activity.durationSeconds"> · {{ formatPace(match.activity.avgPaceSecPerKm ?? 0) }}/km</template>
+          <template v-if="match.activity.avgPaceSecPerKm"> · <PaceText :seconds="match.activity.avgPaceSecPerKm" /></template>
         </p>
         <p class="fine">Plan: {{ match.session.type }}<template v-if="match.plannedMetres"> · {{ formatKm(match.plannedMetres) }} km planned</template></p>
         <div class="cluster">
@@ -159,6 +160,7 @@ async function onFiles(event: Event): Promise<void> {
       <article v-for="tile in tiles" :key="tile.label" class="card tile">
         <p class="kicker">{{ tile.label }}</p>
         <p class="stat-sm">{{ tile.value }}</p>
+        <p v-if="tile.speed" class="pace-kmh">{{ tile.speed }}</p>
         <p class="fine">{{ tile.hint }}</p>
       </article>
     </section>
@@ -178,7 +180,7 @@ async function onFiles(event: Event): Promise<void> {
     <section class="card stack">
       <h2>Easy and tempo pace</h2>
       <p class="fine">Lower on the chart is faster. Tempo is a named quality session, or quicker than your easy pace.</p>
-      <TrendChart v-if="filled(paceChart)" :labels="paceChart.map((point) => point.label)" :series="[{ label: 'Easy', values: paceChart.map((point) => point.values[0] ?? null), colour: '#5eead4' }, { label: 'Tempo', values: paceChart.map((point) => point.values[1] ?? null), colour: '#8aa4ff' }]" invert />
+      <TrendChart v-if="filled(paceChart)" :labels="paceChart.map((point) => point.label)" :series="[{ label: 'Easy', values: paceChart.map((point) => point.values[0] ?? null), colour: '#5eead4' }, { label: 'Tempo', values: paceChart.map((point) => point.values[1] ?? null), colour: '#8aa4ff' }]" invert :format-value="formatPaceWithSpeed" />
       <p v-else class="fine">Pace shows up once a run has distance and time.</p>
     </section>
 

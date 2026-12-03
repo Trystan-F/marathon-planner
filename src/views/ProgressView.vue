@@ -2,7 +2,8 @@
 import { computed } from 'vue';
 import { RouterLink } from 'vue-router';
 import MileageChart from '../components/MileageChart.vue';
-import { formatDuration, formatKm, formatPace, formatUkDate } from '../domain/format';
+import PaceText from '../components/PaceText.vue';
+import { formatDuration, formatKm, formatUkDate } from '../domain/format';
 import { HR_CAVEAT } from '../domain/labels';
 import { paceSecondsPerKm } from '../domain/pace';
 import { summariseWeek, weekTarget } from '../domain/schedule';
@@ -95,7 +96,7 @@ const quality = computed(() =>
         <h3>{{ formatUkDate(log.date) }}</h3>
         <p v-for="(rep, index) in log.reps" :key="index" class="fine">
           {{ index + 1 }}. {{ formatKm(rep.metres, 2) }} km in {{ formatDuration(rep.seconds) }}
-          <template v-if="paceSecondsPerKm(rep.seconds, rep.metres)"> · {{ formatPace(paceSecondsPerKm(rep.seconds, rep.metres) ?? 0) }}/km</template>
+          <template v-if="paceSecondsPerKm(rep.seconds, rep.metres) != null"> · <PaceText :seconds="paceSecondsPerKm(rep.seconds, rep.metres)" /></template>
           <template v-if="rep.notes"> · {{ rep.notes }}</template>
         </p>
       </article>

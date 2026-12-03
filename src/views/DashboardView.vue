@@ -5,7 +5,8 @@ import ProposalCard from '../components/ProposalCard.vue';
 import ScoreRing from '../components/ScoreRing.vue';
 import { daysBetween } from '../domain/dates';
 import { estimatedSessionSeconds } from '../domain/completion';
-import { formatDuration, formatKm, formatPace, formatUkDate, formatUkShort, weekdayShort } from '../domain/format';
+import PaceText from '../components/PaceText.vue';
+import { formatDuration, formatKm, formatUkDate, formatUkShort, weekdayShort } from '../domain/format';
 import { RUN_LABEL } from '../domain/labels';
 import { paceSecondsPerKm } from '../domain/pace';
 import { runsOn } from '../domain/imports/match';
@@ -36,10 +37,7 @@ const summary = computed(() => {
 
 const upcoming = computed(() => nextSession(planner.data.sessions, planner.today));
 const days = computed(() => daysBetween(planner.today, planner.data.race.date));
-const goalPace = computed(() => {
-  const pace = paceSecondsPerKm(planner.data.race.primaryGoalSeconds, planner.data.race.distanceMetres);
-  return pace == null ? '—' : `${formatPace(pace)}/km`;
-});
+const goalPaceSeconds = computed(() => paceSecondsPerKm(planner.data.race.primaryGoalSeconds, planner.data.race.distanceMetres));
 const recovery = computed(() => latestWhoopRecovery(planner.data.activities));
 
 function recoveryTone(value: number | null): 'green' | 'yellow' | 'red' | 'muted' {
@@ -157,7 +155,7 @@ const waiting = computed(() => {
           <template v-else-if="days === 0">Today</template>
           <template v-else>Passed</template>
         </p>
-        <p class="fine">{{ formatUkDate(planner.data.race.date) }} · goal {{ goalPace }}</p>
+        <p class="fine">{{ formatUkDate(planner.data.race.date) }} · goal <PaceText :seconds="goalPaceSeconds" /></p>
       </RouterLink>
     </section>
 

@@ -1,6 +1,6 @@
-import { formatKm, formatPace, formatUkDate, weekdayLong } from './format';
+import { formatKm, formatPaceRangeLabel, formatUkDate, weekdayLong } from './format';
 import { RUN_LABEL } from './labels';
-import type { Duration, PlannedSession, WorkoutBlock, WorkoutStep } from './types';
+import type { Duration, PaceRange, PlannedSession, WorkoutBlock, WorkoutStep } from './types';
 
 /** Jog recovery estimate, 6:00/km. Walk 10:00/km. Strides 4:00/km. Easy default 5:30/km. */
 const JOG_PACE = 360;
@@ -93,28 +93,58 @@ function describeDuration(duration: Duration): string {
   return `${minutes} min ${remain} s`;
 }
 
+function stepKindLabel(step: WorkoutStep): string {
+  if (step.kind === 'warm-up') return 'Warm-up';
+  if (step.kind === 'cool-down') return 'Cool-down';
+  if (step.kind === 'work') return 'Work';
+  if (step.kind === 'recovery') return 'Recovery';
+  if (step.kind === 'strides') return 'Strides';
+  if (step.kind === 'race') return 'Race';
+  return 'Easy';
+}
+
+export type StepParts = {
+  lead: string;
+  pace: PaceRange | null;
+  tail: string;
+};
+
+/** Pieces of a step. Pace stays in min/km here; the screen adds km/h separately. */
+export function stepParts(step: WorkoutStep, withNotes: boolean): StepParts {
+  const tail: string[] = [];
+  if (step.rpe) tail.push(`RPE ${step.rpe[0]}–${step.rpe[1]}`);
+  if (step.recoveryMethod) tail.push(step.recoveryMethod);
+  if (withNotes && step.notes) tail.push(step.notes);
+  return {
+    lead: `${stepKindLabel(step)}: ${describeDuration(step.duration)}`,
+    pace: step.pace ?? null,
+    tail: tail.join(' · '),
+  };
+}
+
 export function describeStep(step: WorkoutStep): string {
-  const kind = step.kind === 'warm-up'
-    ? 'Warm-up'
-    : step.kind === 'cool-down'
-      ? 'Cool-down'
-      : step.kind === 'work'
-        ? 'Work'
-        : step.kind === 'recovery'
-          ? 'Recovery'
-          : step.kind === 'strides'
-            ? 'Strides'
-            : step.kind === 'race'
-              ? 'Race'
-              : 'Easy';
-  const bits = [`${kind}: ${describeDuration(step.duration)}`];
-  if (step.pace) bits.push(`${formatPace(step.pace.fastSecPerKm)}–${formatPace(step.pace.slowSecPerKm)}/km`);
-  if (step.rpe) bits.push(`RPE ${step.rpe[0]}–${step.rpe[1]}`);
-  if (step.recoveryMethod) bits.push(step.recoveryMethod);
-  if (step.notes) bits.push(step.notes);
+  const parts = stepParts(step, true);
+  const bits = [parts.lead];
+  if (parts.pace) bits.push(formatPaceRangeLabel(parts.pace.fastSecPerKm, parts.pace.slowSecPerKm));
+  if (parts.tail) bits.push(parts.tail);
   return bits.join(' · ');
 }
 
+/** Work or race pace when the session has one, otherwise the first paced step. */
+export function primaryPace(blocks: readonly WorkoutBlock[]): PaceRange | null {
+  let fallback: PaceRange | null = null;
+  for (const block of blocks) {
+    const steps = block.kind === 'repeat' ? block.steps : [block];
+    for (const step of steps) {
+      if (!step.pace) continue;
+      if (step.kind === 'work' || step.kind === 'race') return step.pace;
+      fallback ??= step.pace;
+    }
+  }
+  return fallback;
+}
+
+/** Plain text for Garmin Connect. Pace stays in min/km; km/h is a screen-only treadmill hint. */
 export function workoutToPlainText(session: PlannedSession): string {
   const totals = estimateWorkout(session.steps);
   const lines: string[] = [];

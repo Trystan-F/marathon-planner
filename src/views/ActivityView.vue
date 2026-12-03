@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import { RouterLink, useRoute } from 'vue-router';
-import { formatDuration, formatKm, formatPace, formatUkDate } from '../domain/format';
+import PaceText from '../components/PaceText.vue';
+import { formatDuration, formatKm, formatUkDate } from '../domain/format';
 import { usePlanner } from '../stores/planner';
 
 const route = useRoute();
@@ -13,10 +14,10 @@ const session = computed(() => planner.data.sessions.find((item) => item.id === 
 const facts = computed(() => {
   const current = activity.value;
   if (!current) return [];
-  const rows: { label: string; value: string }[] = [];
+  const rows: { label: string; value: string; paceSeconds?: number }[] = [];
   if (current.distanceMetres != null) rows.push({ label: 'Distance', value: `${formatKm(current.distanceMetres)} km` });
   if (current.durationSeconds != null) rows.push({ label: 'Time', value: formatDuration(current.durationSeconds) });
-  if (current.avgPaceSecPerKm != null) rows.push({ label: 'Pace', value: `${formatPace(current.avgPaceSecPerKm)}/km` });
+  if (current.avgPaceSecPerKm != null) rows.push({ label: 'Pace', value: '', paceSeconds: current.avgPaceSecPerKm });
   if (current.averageHr != null) rows.push({ label: 'Avg HR', value: String(current.averageHr) });
   if (current.maxHr != null) rows.push({ label: 'Max HR', value: String(current.maxHr) });
   if (current.cadenceSpm != null) rows.push({ label: 'Cadence', value: String(current.cadenceSpm) });
@@ -42,14 +43,14 @@ const facts = computed(() => {
     <section class="card facts">
       <div v-for="fact in facts" :key="fact.label">
         <span>{{ fact.label }}</span>
-        <strong>{{ fact.value }}</strong>
+        <strong><PaceText v-if="fact.paceSeconds != null" :seconds="fact.paceSeconds" /><template v-else>{{ fact.value }}</template></strong>
       </div>
     </section>
     <section v-if="activity.splits?.length" class="card stack">
       <h2>Splits</h2>
       <p v-for="split in activity.splits" :key="split.index" class="fine">
         {{ split.index }}. {{ formatKm(split.distanceMetres, 2) }} km in {{ formatDuration(split.elapsedSeconds) }}
-        <template v-if="split.paceSecPerKm"> · {{ formatPace(split.paceSecPerKm) }}/km</template>
+        <template v-if="split.paceSecPerKm"> · <PaceText :seconds="split.paceSecPerKm" /></template>
         <template v-if="split.averageHr"> · HR {{ split.averageHr }}</template>
       </p>
     </section>
