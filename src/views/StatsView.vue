@@ -53,6 +53,18 @@ const recovery = computed(() => recoverySeries(planner.data.activities, planner.
 const sleep = computed(() => sleepSeries(planner.data.activities, planner.today, range.value));
 const strain = computed(() => strainSeries(planner.data.activities, planner.today, range.value));
 const load = computed(() => loadSeries(planner.data.activities, planner.today, range.value));
+const loadNote = computed(() => {
+  const hasLoad = load.value.points.some((point) => (point.values[0] ?? 0) > 0);
+  if (load.value.label === 'Training load') {
+    return hasLoad
+      ? 'Each bar sums Garmin Training Load for that Monday-start week. The Today ring is the last 7 days. WHOOP strain is not added here.'
+      : 'No Garmin Training Load in this range yet. The Today ring uses the last 7 days and leaves WHOOP strain out.';
+  }
+  if (load.value.label === 'Aerobic training effect') {
+    return 'Garmin Training Load is missing in this range, so these bars are aerobic training effect instead.';
+  }
+  return 'Garmin Training Load is missing in this range, so these bars sum workout strain. WHOOP day strain stays on its own chart.';
+});
 const listed = computed(() =>
   [...planner.data.activities].filter((activity) => samples.value.some((sample) => sample.date >= activity.date) || activity.date <= planner.today).sort((a, b) => (a.date < b.date ? 1 : -1)).slice(0, 40),
 );
@@ -132,7 +144,7 @@ async function onFiles(event: Event): Promise<void> {
         <p class="fine">Plan: {{ match.session.type }}<template v-if="match.plannedMetres"> · {{ formatKm(match.plannedMetres) }} km planned</template></p>
         <div class="cluster">
           <button type="button" class="btn btn-primary" @click="planner.confirmActivityMatch(match.activity.id, match.session.id)">Use this run</button>
-          <button type="button" class="btn btn-ghost" @click="planner.dismissActivityMatch(match.activity.id, match.session.id)">Not this session</button>
+          <button type="button" class="btn btn-secondary" @click="planner.dismissActivityMatch(match.activity.id, match.session.id)">Not this session</button>
         </div>
       </article>
     </section>
@@ -204,7 +216,7 @@ async function onFiles(event: Event): Promise<void> {
     <section id="load" class="card stack">
       <h2>{{ load.label }}</h2>
       <TrendChart v-if="filled(load.points)" :labels="load.points.map((point) => point.label)" :series="[{ label: load.label, values: load.points.map((point) => point.values[0] ?? null), kind: 'bar', colour: '#4db2ff' }]" />
-      <p v-else class="fine">Training load, aerobic effect, or workout strain will sum here by week.</p>
+      <p class="fine">{{ loadNote }}</p>
     </section>
 
     <section class="card stack">

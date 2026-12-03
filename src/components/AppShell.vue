@@ -21,7 +21,7 @@ function current(name: string): 'page' | undefined {
         <small>Training</small>
         <strong>Marathon Planner</strong>
       </RouterLink>
-      <RouterLink class="btn btn-dark no-print" :to="{ name: 'log' }">Log a run</RouterLink>
+      <RouterLink class="btn btn-primary no-print" :to="{ name: 'log' }">Log a run</RouterLink>
     </header>
     <nav v-if="showNav" class="nav" aria-label="Primary">
       <div class="wordmark-desktop">

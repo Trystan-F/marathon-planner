@@ -73,7 +73,7 @@ onMounted(() => {
       <label v-if="status?.garmin.needsCode" class="field"><span>Verification code</span><input v-model="code" inputmode="numeric" autocomplete="one-time-code" /></label>
       <div class="cluster">
         <button v-if="status?.garmin.needsCode" type="button" class="btn btn-primary" @click="sendCode">Send code</button>
-        <button v-if="status?.garmin.connected" type="button" class="btn btn-ghost" @click="disconnect('garmin')">Clear session</button>
+        <button v-if="status?.garmin.connected" type="button" class="btn btn-secondary" @click="disconnect('garmin')">Clear session</button>
       </div>
     </article>
     <article class="inset">
@@ -83,7 +83,7 @@ onMounted(() => {
       <p v-if="status?.whoop.lastError" class="banner banner-stop" role="alert">{{ status.whoop.lastError }}</p>
       <div class="cluster">
         <button type="button" class="btn btn-primary" @click="connectWhoop">Connect WHOOP</button>
-        <button v-if="status?.whoop.connected" type="button" class="btn btn-ghost" @click="disconnect('whoop')">Disconnect</button>
+        <button v-if="status?.whoop.connected" type="button" class="btn btn-secondary" @click="disconnect('whoop')">Disconnect</button>
       </div>
     </article>
   </section>

@@ -163,9 +163,9 @@ const maxPlanned = computed(() => Math.max(1, ...blockWeeks.value.map((item) => 
 
     <template v-if="mode === 'week'">
       <div class="cluster">
-        <button type="button" class="btn btn-ghost" @click="shift(-1)">Previous</button>
-        <button type="button" class="btn btn-ghost" @click="cursor = activeWeekStart(planner.today, planner.data.weeks)">This week</button>
-        <button type="button" class="btn btn-ghost" @click="shift(1)">Next</button>
+        <button type="button" class="btn btn-secondary" @click="shift(-1)">Previous</button>
+        <button type="button" class="btn btn-secondary" @click="cursor = activeWeekStart(planner.today, planner.data.weeks)">This week</button>
+        <button type="button" class="btn btn-secondary" @click="shift(1)">Next</button>
       </div>
       <section class="card stack">
         <div class="session-top">
@@ -261,7 +261,7 @@ const maxPlanned = computed(() => Math.max(1, ...blockWeeks.value.map((item) => 
           <p v-if="blockError" class="error" role="alert">{{ blockError }}</p>
           <p v-for="item in planner.data.overrides" :key="item.id" class="fine">
             {{ item.kind }} {{ formatUkDate(item.start) }}–{{ formatUkDate(item.end) }}
-            <button type="button" class="btn btn-ghost" @click="planner.removeOverride(item.id)">Remove</button>
+            <button type="button" class="btn btn-secondary" @click="planner.removeOverride(item.id)">Remove</button>
           </p>
         </template>
         <template v-else>
@@ -294,9 +294,9 @@ const maxPlanned = computed(() => Math.max(1, ...blockWeeks.value.map((item) => 
           <button type="button" class="btn btn-primary" @click="addCross">Save</button>
           <p v-if="crossError" class="error" role="alert">{{ crossError }}</p>
         </template>
-        <button v-if="planner.data.profile.allowFourthRun" type="button" class="btn btn-ghost" @click="addEasy(planner.today)">Add easy run today</button>
+        <button v-if="planner.data.profile.allowFourthRun" type="button" class="btn btn-secondary" @click="addEasy(planner.today)">Add easy run today</button>
         <p v-if="fourthMessage" class="fine">{{ fourthMessage }}</p>
-        <button type="button" class="btn btn-ghost" @click="sheet = 'closed'">Close</button>
+        <button type="button" class="btn btn-secondary" @click="sheet = 'closed'">Close</button>
       </div>
     </div>
 
@@ -308,7 +308,7 @@ const maxPlanned = computed(() => Math.max(1, ...blockWeeks.value.map((item) => 
         </ul>
         <div class="cluster">
           <button type="button" class="btn btn-primary" @click="confirmMove">Move anyway</button>
-          <button type="button" class="btn btn-ghost" @click="pending = null">Keep the day</button>
+          <button type="button" class="btn btn-secondary" @click="pending = null">Keep the day</button>
         </div>
       </div>
     </div>

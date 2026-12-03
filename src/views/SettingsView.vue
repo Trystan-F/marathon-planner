@@ -275,9 +275,9 @@ function setGel(value: string): void {
           </select>
         </label>
         <label class="check"><input v-model="item.blocksRunning" type="checkbox" /><span>Blocks a run</span></label>
-        <button type="button" class="btn btn-ghost" @click="planner.removeCommitment(item.id)">Remove</button>
+        <button type="button" class="btn btn-secondary" @click="planner.removeCommitment(item.id)">Remove</button>
       </article>
-      <button type="button" class="btn btn-ghost" @click="addCommitment">Add commitment</button>
+      <button type="button" class="btn btn-secondary" @click="addCommitment">Add commitment</button>
     </section>
 
     <section class="card stack">
@@ -289,16 +289,16 @@ function setGel(value: string): void {
         <label class="field"><span>Chip time</span><input :value="result.chipSeconds == null ? '' : formatDuration(result.chipSeconds)" @change="setResultTime(result.id, 'chipSeconds', ($event.target as HTMLInputElement).value)" /></label>
         <label class="field"><span>GPS time</span><input :value="result.gpsSeconds == null ? '' : formatDuration(result.gpsSeconds)" @change="setResultTime(result.id, 'gpsSeconds', ($event.target as HTMLInputElement).value)" /></label>
         <label class="field"><span>Notes</span><textarea v-model="result.notes" /></label>
-        <button type="button" class="btn btn-ghost" @click="planner.removeResult(result.id)">Remove</button>
+        <button type="button" class="btn btn-secondary" @click="planner.removeResult(result.id)">Remove</button>
       </article>
-      <button type="button" class="btn btn-ghost" @click="addResult">Add result</button>
+      <button type="button" class="btn btn-secondary" @click="addResult">Add result</button>
     </section>
 
     <section class="card stack">
       <h2>Backup</h2>
       <div class="cluster">
         <button type="button" class="btn btn-primary" @click="exportJson">Export JSON</button>
-        <button type="button" class="btn btn-ghost" @click="exportCsv">Export CSV</button>
+        <button type="button" class="btn btn-secondary" @click="exportCsv">Export CSV</button>
       </div>
       <label class="field"><span>Import JSON backup</span><input type="file" accept="application/json,.json" @change="onImport" /></label>
     </section>
@@ -309,7 +309,7 @@ function setGel(value: string): void {
       <article v-for="change in planner.data.changes" :key="change.id">
         <p><strong>{{ change.summary }}</strong></p>
         <p class="fine">{{ formatUkDate(change.at.slice(0, 10)) }} · {{ change.reason }}</p>
-        <button v-if="!change.undone" type="button" class="btn btn-ghost" @click="planner.undo(change.id)">Undo future sessions</button>
+        <button v-if="!change.undone" type="button" class="btn btn-secondary" @click="planner.undo(change.id)">Undo future sessions</button>
         <p v-else class="fine">Undone</p>
       </article>
     </section>
@@ -320,7 +320,7 @@ function setGel(value: string): void {
       <button v-if="!confirmDelete" type="button" class="btn btn-danger" @click="confirmDelete = true">Delete all local data</button>
       <div v-else class="cluster">
         <button type="button" class="btn btn-danger" @click="planner.resetAll()">Confirm delete</button>
-        <button type="button" class="btn btn-ghost" @click="confirmDelete = false">Cancel</button>
+        <button type="button" class="btn btn-secondary" @click="confirmDelete = false">Cancel</button>
       </div>
     </section>
   </div>

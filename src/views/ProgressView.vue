@@ -57,7 +57,7 @@ const quality = computed(() =>
       </div>
       <MileageChart v-if="planner.data.logs.length || planner.data.sessions.length" :weeks="weeks" />
       <p v-if="planner.data.logs.length === 0" class="fine">No runs logged yet. Hiking stays off this chart. Trends from Garmin and WHOOP files are in Stats.</p>
-      <RouterLink class="btn btn-ghost" :to="{ name: 'stats' }">Open stats</RouterLink>
+      <RouterLink class="btn btn-tertiary btn-stretch" :to="{ name: 'stats' }">Open stats</RouterLink>
     </section>
 
     <section class="card">

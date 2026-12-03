@@ -33,7 +33,7 @@ const emit = defineEmits<{ apply: []; dismiss: [] }>();
       <button type="button" class="btn btn-primary" @click="emit('apply')">
         {{ proposal.changes.length === 0 ? 'Use the conservative goal' : 'Apply this' }}
       </button>
-      <button v-if="proposal.rule !== 'safety'" type="button" class="btn btn-ghost" @click="emit('dismiss')">Not now</button>
+      <button v-if="proposal.rule !== 'safety'" type="button" class="btn btn-secondary" @click="emit('dismiss')">Not now</button>
     </div>
   </article>
 </template>

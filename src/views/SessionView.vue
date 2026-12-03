@@ -142,7 +142,7 @@ function saveNotes(): void {
       <button type="button" class="btn btn-primary" @click="planner.setDone(session.id, !done)">{{ done ? 'Mark not done' : 'Mark done' }}</button>
       <!-- send-to-garmin: keep this cluster so a send action can sit between Mark done and More -->
       <details class="menu">
-        <summary class="btn btn-ghost">More</summary>
+        <summary class="btn btn-secondary">More</summary>
         <div class="menu-panel">
           <button type="button" @click="copyWorkout">Copy steps</button>
           <button type="button" @click="printPage">Print</button>
@@ -174,8 +174,8 @@ function saveNotes(): void {
       <h2>Change this session</h2>
       <label class="field"><span>Move to</span><input v-model="moveDate" type="date" /></label>
       <div class="cluster">
-        <button type="button" class="btn btn-ghost" @click="previewMove">Check and move</button>
-        <button type="button" class="btn btn-ghost" :disabled="session.status === 'completed'" @click="planner.skipSession(session.id)">Skip</button>
+        <button type="button" class="btn btn-secondary" @click="previewMove">Check and move</button>
+        <button type="button" class="btn btn-secondary" :disabled="session.status === 'completed'" @click="planner.skipSession(session.id)">Skip</button>
       </div>
       <ul v-if="warnings.length">
         <li v-for="warning in warnings" :key="warning">{{ warning }}</li>
@@ -189,13 +189,13 @@ function saveNotes(): void {
       <article v-for="log in logs" :key="log.id">
         <p>{{ formatKm(log.actualMetres) }} km in {{ formatDuration(log.elapsedSeconds) }}<template v-if="log.rpe != null"> · RPE {{ log.rpe }}</template></p>
         <p v-if="log.notes" class="fine">{{ log.notes }}</p>
-        <RouterLink :to="{ name: 'log-edit', params: { logId: log.id } }">Edit log</RouterLink>
+        <RouterLink class="btn btn-tertiary btn-stretch" :to="{ name: 'log-edit', params: { logId: log.id } }">Edit log</RouterLink>
       </article>
     </section>
   </article>
   <section v-else class="card">
     <h1>Session not found</h1>
     <p>That session is not in the plan on this device.</p>
-    <RouterLink class="btn btn-primary" :to="{ name: 'calendar' }">Back to the plan</RouterLink>
+    <RouterLink class="btn btn-tertiary btn-stretch" :to="{ name: 'calendar' }">Back to the plan</RouterLink>
   </section>
 </template>
