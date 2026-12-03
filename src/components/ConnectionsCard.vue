@@ -58,26 +58,29 @@ onMounted(() => {
 
 <template>
   <section class="card stack">
+    <p class="kicker">Sync</p>
     <h2>Connections</h2>
-    <p class="fine">Garmin signs in on the worker with its stored email and password. WHOOP uses its own connect button. This phone only keeps the worker address and access token.</p>
+    <p class="fine">Garmin signs in on the worker. WHOOP uses Connect. This phone keeps only the worker address and access token.</p>
     <label class="field"><span>Worker URL</span><input v-model="planner.data.sync.workerUrl" inputmode="url" autocomplete="off" placeholder="https://marathon-sync.example.workers.dev" /></label>
     <label class="field"><span>Access token</span><input v-model="planner.data.sync.accessToken" type="password" autocomplete="off" /></label>
-    <p v-if="note" class="fine" role="status">{{ note }}</p>
-    <article class="stack">
-      <h3>Garmin</h3>
-      <p class="fine">{{ status?.garmin.configured ? 'Worker has a Garmin login' : 'Garmin email and password are not set on the worker' }}{{ status?.garmin.connected ? ' · session saved' : '' }}</p>
+    <p v-if="note" class="banner banner-info" role="status">{{ note }}</p>
+    <article class="inset">
+      <p class="kicker">Garmin</p>
+      <p class="stat-sm">{{ status?.garmin.connected ? 'On' : 'Off' }}</p>
+      <p class="fine">{{ status?.garmin.configured ? 'Login is on the worker' : 'Email and password are not set on the worker' }}</p>
       <p class="fine">Last good sync {{ stamp(status?.garmin.lastSyncedAt) }}</p>
-      <p v-if="status?.garmin.lastError" class="error" role="alert">{{ status.garmin.lastError }}</p>
-      <label v-if="status?.garmin.needsCode" class="field"><span>Garmin verification code</span><input v-model="code" inputmode="numeric" autocomplete="one-time-code" /></label>
+      <p v-if="status?.garmin.lastError" class="banner banner-stop" role="alert">{{ status.garmin.lastError }}</p>
+      <label v-if="status?.garmin.needsCode" class="field"><span>Verification code</span><input v-model="code" inputmode="numeric" autocomplete="one-time-code" /></label>
       <div class="cluster">
         <button v-if="status?.garmin.needsCode" type="button" class="btn btn-primary" @click="sendCode">Send code</button>
-        <button v-if="status?.garmin.connected" type="button" class="btn btn-ghost" @click="disconnect('garmin')">Clear Garmin session</button>
+        <button v-if="status?.garmin.connected" type="button" class="btn btn-ghost" @click="disconnect('garmin')">Clear session</button>
       </div>
     </article>
-    <article class="stack">
-      <h3>WHOOP</h3>
-      <p class="fine">{{ status?.whoop.connected ? 'Connected' : 'Not connected' }} · Last good sync {{ stamp(status?.whoop.lastSyncedAt) }}</p>
-      <p v-if="status?.whoop.lastError" class="error" role="alert">{{ status.whoop.lastError }}</p>
+    <article class="inset">
+      <p class="kicker">WHOOP</p>
+      <p class="stat-sm">{{ status?.whoop.connected ? 'On' : 'Off' }}</p>
+      <p class="fine">Last good sync {{ stamp(status?.whoop.lastSyncedAt) }}</p>
+      <p v-if="status?.whoop.lastError" class="banner banner-stop" role="alert">{{ status.whoop.lastError }}</p>
       <div class="cluster">
         <button type="button" class="btn btn-primary" @click="connectWhoop">Connect WHOOP</button>
         <button v-if="status?.whoop.connected" type="button" class="btn btn-ghost" @click="disconnect('whoop')">Disconnect</button>

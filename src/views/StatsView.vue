@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed, nextTick, ref, watch } from 'vue';
+import { useRoute } from 'vue-router';
 import { RouterLink } from 'vue-router';
 import TrendChart from '../components/TrendChart.vue';
 import { formatKm, formatPace, formatUkDate, formatUkShort } from '../domain/format';
@@ -20,6 +21,7 @@ import {
 import { usePlanner } from '../stores/planner';
 
 const planner = usePlanner();
+const route = useRoute();
 const range = ref<RangeId>('12w');
 let pullStart = 0;
 const notice = ref('');
@@ -53,6 +55,16 @@ const strain = computed(() => strainSeries(planner.data.activities, planner.toda
 const load = computed(() => loadSeries(planner.data.activities, planner.today, range.value));
 const listed = computed(() =>
   [...planner.data.activities].filter((activity) => samples.value.some((sample) => sample.date >= activity.date) || activity.date <= planner.today).sort((a, b) => (a.date < b.date ? 1 : -1)).slice(0, 40),
+);
+
+watch(
+  () => route.query.focus,
+  async (focus) => {
+    if (typeof focus !== 'string') return;
+    await nextTick();
+    document.getElementById(focus)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  },
+  { immediate: true },
 );
 
 function filled(points: ChartPoint[], index = 0): boolean {
@@ -94,7 +106,7 @@ async function onFiles(event: Event): Promise<void> {
       <p class="kicker">Stats</p>
       <h1>Your data, on this phone</h1>
       <p class="lede">Files stay on this phone. Garmin runs and WHOOP recovery sync through your worker.</p>
-      <button v-if="planner.data.sync.workerUrl" type="button" class="btn btn-ghost" :disabled="planner.syncing" @click="planner.syncConnections(true)">{{ planner.syncing ? 'Syncing…' : 'Sync now' }}</button>
+      <button v-if="planner.data.sync.workerUrl" type="button" class="btn btn-primary" :disabled="planner.syncing" @click="planner.syncConnections(true)">{{ planner.syncing ? 'Syncing…' : 'Sync now' }}</button>
       <p v-if="planner.syncMessage" class="fine" role="status">{{ planner.syncMessage }}</p>
     </header>
 
@@ -139,7 +151,7 @@ async function onFiles(event: Event): Promise<void> {
       </article>
     </section>
 
-    <section class="card stack">
+    <section id="week" class="card stack">
       <h2>Weekly distance</h2>
       <TrendChart v-if="filled(weekly)" :labels="weekly.map((point) => point.label)" :series="[{ label: 'Plan', values: weekly.map((point) => point.values[0] ?? null), kind: 'bar' }, { label: 'Run', values: weekly.map((point) => point.values[1] ?? null), kind: 'bar' }]" unit="km" />
       <p v-else class="fine">No running in this range yet.</p>
@@ -171,7 +183,7 @@ async function onFiles(event: Event): Promise<void> {
       <p v-else class="fine">Needs both pace and average heart rate.</p>
     </section>
 
-    <section class="card stack">
+    <section id="recovery" class="card stack">
       <h2>HRV, resting HR, recovery</h2>
       <TrendChart v-if="filled(recovery) || filled(recovery, 1) || filled(recovery, 2)" :labels="recovery.map((point) => point.label)" :series="[{ label: 'HRV', values: recovery.map((point) => point.values[0] ?? null) }, { label: 'Resting HR', values: recovery.map((point) => point.values[1] ?? null) }, { label: 'Recovery %', values: recovery.map((point) => point.values[2] ?? null) }]" />
       <p v-else class="fine">Import WHOOP physiological_cycles.csv to see these.</p>
@@ -189,7 +201,7 @@ async function onFiles(event: Event): Promise<void> {
       <p v-else class="fine">Day strain and recovery come from the WHOOP cycles file.</p>
     </section>
 
-    <section class="card stack">
+    <section id="load" class="card stack">
       <h2>{{ load.label }}</h2>
       <TrendChart v-if="filled(load.points)" :labels="load.points.map((point) => point.label)" :series="[{ label: load.label, values: load.points.map((point) => point.values[0] ?? null), kind: 'bar' }]" />
       <p v-else class="fine">Training load, aerobic effect, or workout strain will sum here by week.</p>

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { mergeActivities } from '../imports/merge';
 import { handleSyncRequest, whoopSignatureValid } from './handle';
 import { GARMIN_API, GARMIN_DI_TOKEN_URL, GARMIN_SSO } from './garminLogin';
+import { latestWhoopRecovery } from '../imports/stats';
 import { mapGarminActivity, mapWhoopRecords } from './map';
 import { createMemorySyncStore } from './store';
 
@@ -99,6 +100,16 @@ describe('garmin and whoop mapping', () => {
     expect(rows.find((row) => row.kind === 'cycle')?.recoveryPct).toBe(72);
     expect(rows.find((row) => row.kind === 'cycle')?.hrvMs).toBe(62);
     expect(rows.find((row) => row.kind === 'sleep')?.sleepMinutes).toBe(150);
+    const garmin = mapGarminActivity({
+      activityId: 3,
+      activityName: 'Easy',
+      activityType: { typeKey: 'running' },
+      startTimeGMT: '2026-12-02 08:00:00',
+      distance: 5000,
+      duration: 1600,
+    });
+    expect(latestWhoopRecovery([...(garmin ? [garmin] : []), ...rows])).toBe(72);
+    expect(latestWhoopRecovery(garmin ? [garmin] : [])).toBeNull();
   });
 });
 
