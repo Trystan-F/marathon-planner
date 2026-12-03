@@ -590,5 +590,8 @@ export function createInitialData(): AppData {
     raceResults: defaultResults(),
     changes: [],
     dismissedProposalIds: [],
+    activities: [],
+    activityApplications: [],
+    dismissedActivityMatches: [],
   };
 }

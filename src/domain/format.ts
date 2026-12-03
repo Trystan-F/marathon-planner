@@ -11,6 +11,13 @@ export function formatUkDate(iso: LocalDate): string {
   return `${d} ${month} ${y}`;
 }
 
+/** Day and month, without the year. Charts and week rows use this. */
+export function formatUkShort(iso: LocalDate): string {
+  const [, m, d] = iso.split('-').map(Number);
+  const month = MONTHS[(m ?? 1) - 1] ?? '';
+  return `${d} ${month}`;
+}
+
 export function weekdayLong(iso: LocalDate): string {
   return WEEKDAYS[weekdayIndex(iso)] ?? 'Monday';
 }

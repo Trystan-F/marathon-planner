@@ -20,6 +20,8 @@ watch(
       'log-session': 'Log a run',
       'log-edit': 'Edit log',
       progress: 'Progress',
+      stats: 'Stats',
+      activity: 'Activity',
       settings: 'Settings',
     };
     const page = titles[String(name)] ?? 'Marathon Planner';

@@ -1,11 +1,10 @@
 <script setup lang="ts">
 import { computed } from 'vue';
+import { RouterLink } from 'vue-router';
 import MileageChart from '../components/MileageChart.vue';
-import { toEngineInput } from '../domain/adapt';
 import { formatDuration, formatKm, formatPace, formatUkDate } from '../domain/format';
-import { HR_CAVEAT, PHASE_LABEL } from '../domain/labels';
+import { HR_CAVEAT } from '../domain/labels';
 import { paceSecondsPerKm } from '../domain/pace';
-import { comparableEasyRuns } from '../domain/readiness';
 import { summariseWeek, weekTarget } from '../domain/schedule';
 import { usePlanner } from '../stores/planner';
 
@@ -37,8 +36,6 @@ const longest = computed(() =>
   [...planner.data.logs].sort((a, b) => b.actualMetres - a.actualMetres)[0],
 );
 
-const easy = computed(() => comparableEasyRuns(toEngineInput(planner.data, planner.today), HR_CAVEAT));
-
 const quality = computed(() =>
   planner.data.logs.filter((log) => (log.reps?.length ?? 0) > 0),
 );
@@ -50,16 +47,7 @@ const quality = computed(() =>
       <p class="kicker">Progress</p>
       <h1>What you have actually done</h1>
       <p class="lede">{{ planner.readiness.headline }}</p>
-      <p>{{ planner.readiness.detail }}</p>
     </header>
-
-    <section class="card stack">
-      <h2>Missing evidence</h2>
-      <ul v-if="planner.readiness.missing.length">
-        <li v-for="item in planner.readiness.missing" :key="item">{{ item }}</li>
-      </ul>
-      <p v-else class="fine">The main fields the readiness note looks at are filled in.</p>
-    </section>
 
     <section class="card stack">
       <h2>Planned and actual running</h2>
@@ -68,10 +56,8 @@ const quality = computed(() =>
         <span><i class="swatch actual" /> Run</span>
       </div>
       <MileageChart v-if="planner.data.logs.length || planner.data.sessions.length" :weeks="weeks" />
-      <p v-if="planner.data.logs.length === 0" class="fine">No runs logged yet. The bars will show actual mileage after the first log. Hiking stays off this chart.</p>
-      <article v-for="week in weeks" :key="week.id" class="fine">
-        <strong>{{ week.label }}</strong> · {{ PHASE_LABEL[week.phase] }} · planned {{ formatKm(week.planned) }} km · run {{ formatKm(week.actual) }} km · cross {{ formatKm(week.cross) }} km · {{ week.runs }}/{{ week.target }} runs
-      </article>
+      <p v-if="planner.data.logs.length === 0" class="fine">No runs logged yet. Hiking stays off this chart. Trends from Garmin and WHOOP files are in Stats.</p>
+      <RouterLink class="btn btn-ghost" :to="{ name: 'stats' }">Open stats</RouterLink>
     </section>
 
     <section class="card">
@@ -99,12 +85,7 @@ const quality = computed(() =>
     </section>
 
     <section class="card stack">
-      <h2>Easy pace and heart rate</h2>
-      <p class="hr-caveat">{{ HR_CAVEAT }}</p>
-      <p v-if="easy.length === 0" class="fine">No easy or long run with a duration yet.</p>
-      <article v-for="run in easy" :key="run.date + run.paceLabel">
-        <p>{{ formatUkDate(run.date) }} · {{ run.paceLabel }} · HR {{ run.averageHR ?? 'not recorded' }} · RPE {{ run.rpe ?? 'not recorded' }}</p>
-      </article>
+      <p class="fine">{{ HR_CAVEAT }}</p>
     </section>
 
     <section class="card stack">

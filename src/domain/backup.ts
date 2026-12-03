@@ -21,6 +21,10 @@ export function validateAppData(value: unknown): Validation {
   if (value.schemaVersion !== SCHEMA_VERSION) {
     return fail(`Unsupported schema version. This app reads version ${SCHEMA_VERSION} only.`);
   }
+  if (value.checkIns === undefined) value.checkIns = [];
+  if (value.activities === undefined) value.activities = [];
+  if (value.activityApplications === undefined) value.activityApplications = [];
+  if (value.dismissedActivityMatches === undefined) value.dismissedActivityMatches = [];
   if (typeof value.onboarded !== 'boolean') return fail('onboarded must be true or false.');
   if (!isRecord(value.profile)) return fail('profile is missing.');
   if (!GUIDANCE_SET.has(String(value.profile.guidance))) return fail('profile.guidance is not a known value.');
@@ -47,6 +51,9 @@ export function validateAppData(value: unknown): Validation {
     { key: 'raceResults', value: raceResults },
     { key: 'changes', value: value.changes },
     { key: 'dismissedProposalIds', value: value.dismissedProposalIds },
+    { key: 'activities', value: value.activities },
+    { key: 'activityApplications', value: value.activityApplications },
+    { key: 'dismissedActivityMatches', value: value.dismissedActivityMatches },
   ];
   for (const collection of collections) {
     if (!Array.isArray(collection.value)) return fail(`${collection.key} must be an array.`);
@@ -83,6 +90,22 @@ export function validateAppData(value: unknown): Validation {
     for (const key of ['movingSeconds', 'averageHR', 'maxHR', 'rpe'] as const) {
       if (log[key] !== undefined && !nonNegative(log[key])) return fail(`Log ${log.id} has a bad ${key}.`);
     }
+  }
+  if (!Array.isArray(value.activities) || !Array.isArray(value.activityApplications) || !Array.isArray(value.dismissedActivityMatches)) {
+    return fail('Imported activities must be arrays.');
+  }
+  for (const activity of value.activities) {
+    if (!isRecord(activity)) return fail('An imported activity is not an object.');
+    if (typeof activity.id !== 'string' || typeof activity.dedupeKey !== 'string') return fail('An imported activity is missing an id.');
+    if (!isValidDate(String(activity.date))) return fail(`Activity ${String(activity.id)} has a bad date.`);
+    if (activity.source !== 'garmin' && activity.source !== 'whoop') return fail(`Activity ${String(activity.id)} has a bad source.`);
+  }
+  for (const application of value.activityApplications) {
+    if (!isRecord(application)) return fail('An activity link is not an object.');
+    if (typeof application.id !== 'string' || typeof application.activityId !== 'string' || typeof application.sessionId !== 'string') {
+      return fail('An activity link is incomplete.');
+    }
+    if (typeof application.undone !== 'boolean') return fail(`Activity link ${application.id} is missing undone.`);
   }
   for (const result of raceResults) {
     if (!isRecord(result)) return fail('A race result is not an object.');

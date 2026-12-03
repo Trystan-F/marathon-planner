@@ -1,0 +1,197 @@
+<script setup lang="ts">
+import { computed, ref } from 'vue';
+import { RouterLink } from 'vue-router';
+import TrendChart from '../components/TrendChart.vue';
+import { formatKm, formatPace, formatUkDate, formatUkShort } from '../domain/format';
+import {
+  aligned,
+  collectRuns,
+  loadSeries,
+  paceTrends,
+  recoverySeries,
+  seriesByDate,
+  sleepSeries,
+  strainSeries,
+  summaryTiles,
+  weeklyDistance,
+  type ChartPoint,
+  type RangeId,
+} from '../domain/imports/stats';
+import { usePlanner } from '../stores/planner';
+
+const planner = usePlanner();
+const range = ref<RangeId>('12w');
+const notice = ref('');
+const busy = ref(false);
+
+const samples = computed(() =>
+  collectRuns(
+    planner.data.activities,
+    planner.data.logs,
+    planner.today,
+    range.value,
+    planner.data.profile.pacePresets.easy.pace.fastSecPerKm,
+  ),
+);
+const tiles = computed(() => summaryTiles(samples.value, planner.today));
+const weekly = computed(() => weeklyDistance(samples.value, planner.data.sessions, planner.today, range.value));
+const paces = computed(() => paceTrends(samples.value));
+const paceChart = computed(() => aligned(paces.value.easy, paces.value.tempo));
+const heart = computed(() => seriesByDate(samples.value.filter((sample) => sample.averageHr != null), (sample) => sample.averageHr ?? null));
+const efficiency = computed(() =>
+  seriesByDate(
+    samples.value.filter((sample) => sample.averageHr != null && sample.averageHr > 0),
+    (sample) => Math.round((sample.paceSecPerKm / (sample.averageHr ?? 1)) * 100) / 100,
+    2,
+  ),
+);
+const longs = computed(() => samples.value.filter((sample) => sample.effort === 'long' || sample.metres >= 12_000));
+const recovery = computed(() => recoverySeries(planner.data.activities, planner.today, range.value));
+const sleep = computed(() => sleepSeries(planner.data.activities, planner.today, range.value));
+const strain = computed(() => strainSeries(planner.data.activities, planner.today, range.value));
+const load = computed(() => loadSeries(planner.data.activities, planner.today, range.value));
+const listed = computed(() =>
+  [...planner.data.activities].filter((activity) => samples.value.some((sample) => sample.date >= activity.date) || activity.date <= planner.today).sort((a, b) => (a.date < b.date ? 1 : -1)).slice(0, 40),
+);
+
+function filled(points: ChartPoint[], index = 0): boolean {
+  return points.some((point) => point.values[index] != null);
+}
+
+async function onFiles(event: Event): Promise<void> {
+  const input = event.target as HTMLInputElement;
+  const chosen = [...(input.files ?? [])];
+  if (chosen.length === 0) return;
+  busy.value = true;
+  try {
+    const files = await Promise.all(
+      chosen.map(async (file) => (/\.fit$/i.test(file.name) ? { name: file.name, bytes: await file.arrayBuffer() } : { name: file.name, text: await file.text() })),
+    );
+    const result = await planner.importActivityFiles(files);
+    const parts = [`Added ${result.added}`, `updated ${result.updated}`, `already stored ${result.skipped}`];
+    notice.value = [...parts, ...result.warnings].join('. ');
+  } finally {
+    busy.value = false;
+    input.value = '';
+  }
+}
+</script>
+
+<template>
+  <div class="stack">
+    <header>
+      <p class="kicker">Stats</p>
+      <h1>Your data, on this phone</h1>
+      <p class="lede">Files stay in this browser. Nothing is uploaded.</p>
+    </header>
+
+    <section class="card stack">
+      <h2>Import</h2>
+      <p class="fine">Garmin activities CSV, Garmin .fit files, or WHOOP physiological_cycles, sleeps and workouts CSVs. Import the same file again and duplicates are skipped.</p>
+      <label class="btn btn-primary file-btn">
+        {{ busy ? 'Reading…' : 'Choose files' }}
+        <input type="file" accept=".csv,.fit,text/csv" multiple :disabled="busy" @change="onFiles" />
+      </label>
+      <p v-if="notice" class="fine" role="status">{{ notice }}</p>
+    </section>
+
+    <section v-if="planner.activityMatches.length" class="card stack">
+      <h2>Match a run to the plan</h2>
+      <p class="fine">Planned distance stays as it is. Confirming writes the imported distance and time onto that day.</p>
+      <article v-for="match in planner.activityMatches" :key="match.activity.id + match.session.id" class="match">
+        <p>
+          <strong>{{ formatUkDate(match.activity.date) }}</strong>
+          {{ match.activity.name }} · {{ formatKm(match.activity.distanceMetres ?? 0) }} km
+          <template v-if="match.activity.durationSeconds"> · {{ formatPace(match.activity.avgPaceSecPerKm ?? 0) }}/km</template>
+        </p>
+        <p class="fine">Plan: {{ match.session.type }}<template v-if="match.plannedMetres"> · {{ formatKm(match.plannedMetres) }} km planned</template></p>
+        <div class="cluster">
+          <button type="button" class="btn btn-primary" @click="planner.confirmActivityMatch(match.activity.id, match.session.id)">Use this run</button>
+          <button type="button" class="btn btn-ghost" @click="planner.dismissActivityMatch(match.activity.id, match.session.id)">Not this session</button>
+        </div>
+      </article>
+    </section>
+
+    <div class="segment" role="group" aria-label="Date range">
+      <button type="button" :aria-pressed="range === '4w'" @click="range = '4w'">4 weeks</button>
+      <button type="button" :aria-pressed="range === '12w'" @click="range = '12w'">12 weeks</button>
+      <button type="button" :aria-pressed="range === 'all'" @click="range = 'all'">All</button>
+    </div>
+
+    <section class="tiles">
+      <article v-for="tile in tiles" :key="tile.label" class="card tile">
+        <p class="kicker">{{ tile.label }}</p>
+        <p class="stat-sm">{{ tile.value }}</p>
+        <p class="fine">{{ tile.hint }}</p>
+      </article>
+    </section>
+
+    <section class="card stack">
+      <h2>Weekly distance</h2>
+      <TrendChart v-if="filled(weekly)" :labels="weekly.map((point) => point.label)" :series="[{ label: 'Plan', values: weekly.map((point) => point.values[0] ?? null), kind: 'bar' }, { label: 'Run', values: weekly.map((point) => point.values[1] ?? null), kind: 'bar' }]" unit="km" />
+      <p v-else class="fine">No running in this range yet.</p>
+    </section>
+
+    <section class="card stack">
+      <h2>Long runs</h2>
+      <TrendChart v-if="longs.length" :labels="longs.map((sample) => formatUkShort(sample.date))" :series="[{ label: 'Distance', values: longs.map((sample) => Math.round(sample.metres / 100) / 10) }]" unit="km" />
+      <p v-else class="fine">No run of 12 km or more in this range.</p>
+    </section>
+
+    <section class="card stack">
+      <h2>Easy and tempo pace</h2>
+      <p class="fine">Lower on the chart is faster. Tempo is a named quality session, or quicker than your easy pace.</p>
+      <TrendChart v-if="filled(paceChart)" :labels="paceChart.map((point) => point.label)" :series="[{ label: 'Easy', values: paceChart.map((point) => point.values[0] ?? null) }, { label: 'Tempo', values: paceChart.map((point) => point.values[1] ?? null) }]" invert />
+      <p v-else class="fine">Pace shows up once a run has distance and time.</p>
+    </section>
+
+    <section class="card stack">
+      <h2>Heart rate</h2>
+      <TrendChart v-if="filled(heart)" :labels="heart.map((point) => point.label)" :series="[{ label: 'Average HR', values: heart.map((point) => point.values[0] ?? null) }]" unit="bpm" />
+      <p v-else class="fine">No heart rate in this range.</p>
+    </section>
+
+    <section class="card stack">
+      <h2>Pace at heart rate</h2>
+      <p class="fine">Seconds per kilometre for each heartbeat. Lower means quicker at the same heart rate. It is not a fitness test.</p>
+      <TrendChart v-if="filled(efficiency)" :labels="efficiency.map((point) => point.label)" :series="[{ label: 'sec/km per bpm', values: efficiency.map((point) => point.values[0] ?? null) }]" invert />
+      <p v-else class="fine">Needs both pace and average heart rate.</p>
+    </section>
+
+    <section class="card stack">
+      <h2>HRV, resting HR, recovery</h2>
+      <TrendChart v-if="filled(recovery) || filled(recovery, 1) || filled(recovery, 2)" :labels="recovery.map((point) => point.label)" :series="[{ label: 'HRV', values: recovery.map((point) => point.values[0] ?? null) }, { label: 'Resting HR', values: recovery.map((point) => point.values[1] ?? null) }, { label: 'Recovery %', values: recovery.map((point) => point.values[2] ?? null) }]" />
+      <p v-else class="fine">Import WHOOP physiological_cycles.csv to see these.</p>
+    </section>
+
+    <section class="card stack">
+      <h2>Sleep</h2>
+      <TrendChart v-if="filled(sleep)" :labels="sleep.map((point) => point.label)" :series="[{ label: 'Hours asleep', values: sleep.map((point) => point.values[0] ?? null) }, { label: 'Performance %', values: sleep.map((point) => point.values[1] ?? null) }]" />
+      <p v-else class="fine">Import sleeps.csv, or a cycles file that includes sleep.</p>
+    </section>
+
+    <section class="card stack">
+      <h2>Strain and recovery</h2>
+      <TrendChart v-if="filled(strain) || filled(strain, 1)" :labels="strain.map((point) => point.label)" :series="[{ label: 'Strain', values: strain.map((point) => point.values[0] ?? null) }, { label: 'Recovery %', values: strain.map((point) => point.values[1] ?? null) }]" />
+      <p v-else class="fine">Day strain and recovery come from the WHOOP cycles file.</p>
+    </section>
+
+    <section class="card stack">
+      <h2>{{ load.label }}</h2>
+      <TrendChart v-if="filled(load.points)" :labels="load.points.map((point) => point.label)" :series="[{ label: load.label, values: load.points.map((point) => point.values[0] ?? null), kind: 'bar' }]" />
+      <p v-else class="fine">Training load, aerobic effect, or workout strain will sum here by week.</p>
+    </section>
+
+    <section class="card stack">
+      <h2>Activities</h2>
+      <p v-if="listed.length === 0" class="fine">Nothing imported yet. Logged runs still count in the tiles above.</p>
+      <RouterLink v-for="activity in listed" :key="activity.id" class="run-row" :to="{ name: 'activity', params: { id: activity.id } }">
+        <span>
+          <strong>{{ activity.name }}</strong>
+          <small> · {{ formatUkDate(activity.date) }}</small>
+        </span>
+        <span class="metric">{{ activity.distanceMetres != null ? formatKm(activity.distanceMetres) + ' km' : activity.kind }}</span>
+      </RouterLink>
+    </section>
+  </div>
+</template>

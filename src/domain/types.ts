@@ -1,3 +1,5 @@
+import type { ActivityApplication, StoredActivity } from './imports/activity';
+
 /** Local calendar date in Europe/London, stored as YYYY-MM-DD. Never a UTC instant. */
 export type LocalDate = string;
 
@@ -286,10 +288,15 @@ export type AppData = {
   commitments: Commitment[];
   overrides: AvailabilityOverride[];
   crossTraining: CrossTrainingLog[];
+  /** Kept so older saves still load. The daily check-in screen no longer writes these. */
   checkIns: RecoveryCheckIn[];
   raceResults: RaceResult[];
   changes: PlanChange[];
   dismissedProposalIds: string[];
+  activities: StoredActivity[];
+  activityApplications: ActivityApplication[];
+  /** `${activityId}:${sessionId}` pairs the athlete dismissed. */
+  dismissedActivityMatches: string[];
 };
 
 export const SCHEMA_VERSION = 1 as const;
