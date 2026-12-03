@@ -570,6 +570,7 @@ export function createInitialData(): AppData {
       breakfastNotes: 'Plain bagel, banana, honey, electrolyte drink. Adjust the timing to the event and to what you tolerate.',
       speedSessionNotes:
         '5 × 1 km in 3:44, 4:03, 4:00, 3:56, 4:05 with 90 s recovery. 3 × 1.5 km at 3:50, 4:04 and 4:03 per km with 2 min walking recovery. A downhill first rep or a road crossing can make one split look faster than the effort was.',
+      defaultShoeId: null,
     },
     race: {
       name: 'First marathon',
@@ -593,6 +594,7 @@ export function createInitialData(): AppData {
     activities: [],
     activityApplications: [],
     dismissedActivityMatches: [],
+    shoes: [],
     sync: { workerUrl: '', accessToken: '', lastSyncedAt: null },
   };
 }

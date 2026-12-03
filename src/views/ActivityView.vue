@@ -54,6 +54,16 @@ const facts = computed(() => {
         <template v-if="split.averageHr"> · HR {{ split.averageHr }}</template>
       </p>
     </section>
+    <section v-if="activity.source === 'garmin' && activity.kind === 'run'" class="card stack">
+      <h2>Shoe</h2>
+      <label class="field">
+        <span>Pair</span>
+        <select :value="activity.shoeId ?? ''" @change="activity.shoeId = ($event.target as HTMLSelectElement).value || undefined">
+          <option value="">Unassigned</option>
+          <option v-for="shoe in planner.data.shoes" :key="shoe.id" :value="shoe.id">{{ shoe.name }}</option>
+        </select>
+      </label>
+    </section>
     <section v-if="link" class="card stack">
       <h2>On the plan</h2>
       <p v-if="session">Linked to {{ session.type }} on {{ formatUkDate(session.date) }}. Planned distance was not changed.</p>

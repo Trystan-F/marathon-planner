@@ -3,6 +3,7 @@ import { formatKm } from './format';
 import type { StoredActivity } from './imports/activity';
 import { INJURY_STOP_MESSAGE, RUN_LABEL, safetyCopy } from './labels';
 import { recoverySignal } from './recoverySignal';
+import { hardSportOn } from './sportLoad';
 import type {
   AppData,
   LocalDate,
@@ -464,9 +465,10 @@ function blockProposal(input: EngineInput, future: PlannedSession[]): Proposal |
 
 function hardCrossBefore(input: EngineInput, date: LocalDate): boolean {
   const from = addDays(date, -1);
-  return input.crossTraining.some(
+  const logged = input.crossTraining.some(
     (item) => item.date >= from && item.date <= date && item.intensity === 'hard',
   );
+  return logged || hardSportOn(input.activities, [from, date]);
 }
 
 function shorten(session: PlannedSession): number {

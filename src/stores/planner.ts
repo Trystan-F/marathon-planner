@@ -10,6 +10,7 @@ import { tickSession, untickSession } from '../domain/completion';
 import type { ImportFile } from '../domain/imports/activity';
 import { applyActivityMatch, matchKey, suggestMatches, undoActivityApplication } from '../domain/imports/match';
 import { mergeActivities } from '../domain/imports/merge';
+import { assignDefaultShoe } from '../domain/shoes';
 import { addOptionalEasyRun, setWeekMode } from '../domain/schedule';
 import { applySyncResult } from '../domain/sync/apply';
 import { disconnectProvider, pullSync, startWhoopConnect, submitGarminCode } from '../domain/sync/client';
@@ -271,7 +272,7 @@ export const usePlanner = defineStore('planner', () => {
     const { readImportFiles } = await import('../domain/imports/readFiles');
     const result = await readImportFiles(files, (key) => uid(`act-${key.slice(0, 24)}`));
     const merged = mergeActivities(data.value.activities, result.activities);
-    data.value.activities = merged.activities;
+    data.value.activities = assignDefaultShoe(merged.activities, data.value.profile.defaultShoeId);
     return { added: merged.added, updated: merged.updated, skipped: merged.skipped, warnings: result.warnings };
   }
 
@@ -357,7 +358,10 @@ export const usePlanner = defineStore('planner', () => {
     try {
       const since = data.value.weeks[0]?.weekStart ?? addDays(today.value, -183);
       const result = await pullSync(settings.workerUrl, settings.accessToken, since);
-      data.value.activities = applySyncResult(data.value.activities, result.activities, result.removedKeys);
+      data.value.activities = assignDefaultShoe(
+        applySyncResult(data.value.activities, result.activities, result.removedKeys),
+        data.value.profile.defaultShoeId,
+      );
       data.value.sync.lastSyncedAt = result.syncedAt;
       syncMessage.value = result.warnings[0] ?? null;
     } catch (error) {
