@@ -16,6 +16,7 @@ watch(
       onboarding: 'Set up',
       calendar: 'Plan',
       session: 'Session',
+      treadmill: 'Treadmill',
       log: 'Log a run',
       'log-session': 'Log a run',
       'log-edit': 'Edit log',

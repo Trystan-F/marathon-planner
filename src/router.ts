@@ -6,6 +6,7 @@ import LogView from './views/LogView.vue';
 import OnboardingView from './views/OnboardingView.vue';
 import ProgressView from './views/ProgressView.vue';
 import SessionView from './views/SessionView.vue';
+import TreadmillView from './views/TreadmillView.vue';
 import SettingsView from './views/SettingsView.vue';
 
 export const router = createRouter({
@@ -15,6 +16,7 @@ export const router = createRouter({
     { path: '/onboarding', name: 'onboarding', component: OnboardingView },
     { path: '/calendar', name: 'calendar', component: CalendarView },
     { path: '/session/:id', name: 'session', component: SessionView },
+    { path: '/session/:id/treadmill', name: 'treadmill', component: TreadmillView },
     { path: '/log', name: 'log', component: LogView },
     { path: '/log/session/:sessionId', name: 'log-session', component: LogView },
     { path: '/log/edit/:logId', name: 'log-edit', component: LogView },
