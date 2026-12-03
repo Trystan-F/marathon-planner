@@ -80,6 +80,7 @@ src/components/ Shell, workout steps, suggestions, mileage chart.
 - Sync runs on the worker every six hours. The phone also syncs when you open it, pull down on Stats, or tap Sync now. WHOOP can also push a webhook. A run is not written onto the plan until you confirm it.
 - File import remains available if sync is down.
 - Insights (recovery nudges, fitness/fatigue, race estimate) use the Garmin and WHOOP rows already stored on the phone. No worker redeploy and no new database migration.
+- Treadmill mode is on the session screen. It lists each step with km/h and min/km, and can ask the phone to keep the screen awake. It does not need a network. A 1% incline toggle does not change the speed.
 - Fuel, pace and readiness notes are planning reminders, not medical, dietetic or coaching clearance.
 - Heart rate is whatever the file, Garmin, WHOOP or you recorded. It is not interpreted as rhythm, safety or a fitness ceiling. Garmin is only worn for runs, so recovery, HRV, resting heart rate, sleep and daily strain come from WHOOP.
 - Drag-and-drop moving works with a mouse. On a phone, use the date field on the session.

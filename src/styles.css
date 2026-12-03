@@ -473,6 +473,11 @@ textarea { min-height: 88px; resize: vertical; }
 .rise-enter-from { opacity: 0; transform: translateY(8px); }
 .rise-leave-to { opacity: 0; }
 
+.treadmill h1 { margin-bottom: 0; }
+.tread-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.tread-step { display: grid; gap: 4px; }
+.tread-detail { margin: 0; font-size: 1.6rem; font-weight: 720; letter-spacing: -0.03em; }
+.tread-speed { margin: 0; font-size: 2.4rem; font-weight: 720; letter-spacing: -0.04em; color: var(--strain); line-height: 1; }
 .boot {
   padding:
     calc(48px + env(safe-area-inset-top, 0px))

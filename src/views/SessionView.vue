@@ -150,6 +150,7 @@ function saveNotes(): void {
     </section>
     <div class="cluster actions no-print">
       <button type="button" class="btn btn-primary" @click="planner.setDone(session.id, !done)">{{ done ? 'Mark not done' : 'Mark done' }}</button>
+      <RouterLink class="btn btn-secondary" :to="{ name: 'treadmill', params: { id: session.id } }">Treadmill</RouterLink>
       <!-- send-to-garmin: keep this cluster so a send action can sit between Mark done and More -->
       <details class="menu">
         <summary class="btn btn-secondary">More</summary>
