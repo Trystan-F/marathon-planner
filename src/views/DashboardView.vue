@@ -1,15 +1,16 @@
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, onUnmounted, ref, watch } from 'vue';
 import { RouterLink } from 'vue-router';
 import ProposalCard from '../components/ProposalCard.vue';
 import ScoreRing from '../components/ScoreRing.vue';
-import { addDays, daysBetween } from '../domain/dates';
+import { daysBetween } from '../domain/dates';
 import { estimatedSessionSeconds } from '../domain/completion';
-import { formatDuration, formatKm, formatPace, formatUkShort, weekdayShort } from '../domain/format';
+import { formatDuration, formatKm, formatPace, formatUkDate, formatUkShort, weekdayShort } from '../domain/format';
 import { RUN_LABEL } from '../domain/labels';
 import { paceSecondsPerKm } from '../domain/pace';
 import { runsOn } from '../domain/imports/match';
 import { latestWhoopRecovery } from '../domain/imports/stats';
+import { formatLoad, LOAD_LIGHT_BELOW, LOAD_STEADY_MAX, loadBandCopy, SEVEN_DAY_LOAD_SCALE, sevenDayTrainingLoad } from '../domain/imports/trainingLoad';
 import { activeWeekStart, nextSession, summariseWeek, weekTarget } from '../domain/schedule';
 import { usePlanner } from '../stores/planner';
 
@@ -54,15 +55,19 @@ const weekPercent = computed(() => {
   return Math.round(Math.min(100, (current.actualRunningMetres / current.plannedMetres) * 100));
 });
 
-const weekLoad = computed(() => {
-  const start = activeWeek.value?.weekStart;
-  if (!start) return null;
-  const end = addDays(start, 6);
-  const total = planner.data.activities
-    .filter((item) => item.date >= start && item.date <= end)
-    .reduce((sum, item) => sum + (item.trainingLoad ?? item.strain ?? 0), 0);
-  return total > 0 ? Math.round(total) : null;
+const sevenDay = computed(() => sevenDayTrainingLoad(planner.data.activities, planner.today));
+const loadOpen = ref(false);
+
+function onEscape(event: KeyboardEvent): void {
+  if (event.key === 'Escape') loadOpen.value = false;
+}
+
+watch(loadOpen, (open) => {
+  if (open) window.addEventListener('keydown', onEscape);
+  else window.removeEventListener('keydown', onEscape);
 });
+
+onUnmounted(() => window.removeEventListener('keydown', onEscape));
 
 const waiting = computed(() => {
   const session = upcoming.value;
@@ -91,14 +96,14 @@ const waiting = computed(() => {
 
     <section class="scores" aria-label="Scores">
       <RouterLink class="score-link" :to="{ name: 'stats', query: { focus: 'recovery' } }" :aria-label="recovery == null ? 'WHOOP recovery not synced yet' : `WHOOP recovery ${Math.round(recovery)} percent`">
-        <ScoreRing label="Recovery" :value="recovery == null ? '—' : String(Math.round(recovery))" :percent="recovery" :tone="recoveryTone(recovery)" />
+        <ScoreRing label="Recovery" :value="recovery == null ? '—' : `${Math.round(recovery)}%`" :percent="recovery" :tone="recoveryTone(recovery)" />
       </RouterLink>
-      <RouterLink class="score-link" :to="{ name: 'stats', query: { focus: 'week' } }" :aria-label="weekPercent == null ? 'Week progress unavailable' : `Week ${weekPercent} percent of plan`">
-        <ScoreRing label="Week" :value="weekPercent == null ? '—' : `${weekPercent}`" :percent="weekPercent" tone="week" />
+      <RouterLink class="score-link" :to="{ name: 'stats', query: { focus: 'week' } }" :aria-label="weekPercent == null ? 'Week progress unavailable' : `This week ${weekPercent} percent of planned distance`">
+        <ScoreRing label="Week" :value="weekPercent == null ? '—' : `${weekPercent}%`" :percent="weekPercent" tone="week" />
       </RouterLink>
-      <RouterLink class="score-link" :to="{ name: 'stats', query: { focus: 'load' } }" :aria-label="weekLoad == null ? 'Training load not imported' : `Training load ${weekLoad}`">
-        <ScoreRing label="Load" :value="weekLoad == null ? '—' : String(weekLoad)" :percent="weekLoad == null ? null : Math.min(100, weekLoad)" tone="strain" />
-      </RouterLink>
+      <button type="button" class="score-link" :aria-label="sevenDay.total == null ? '7-day load unavailable. Open the explanation.' : `7-day load ${formatLoad(sevenDay.total)}. Open the explanation.`" @click="loadOpen = true">
+        <ScoreRing label="7-day load" :value="sevenDay.total == null ? '—' : formatLoad(sevenDay.total)" :percent="sevenDay.percent" tone="strain" />
+      </button>
     </section>
 
     <section v-if="upcoming" class="card stack">
@@ -132,21 +137,58 @@ const waiting = computed(() => {
     <section class="tiles">
       <RouterLink class="card trend" :to="{ name: 'stats', query: { focus: 'recovery' } }">
         <p class="kicker">Recovery</p>
-        <p class="stat-sm glow" :class="recovery == null ? '' : recoveryTone(recovery) === 'green' ? 'tone-good' : recoveryTone(recovery) === 'yellow' ? 'tone-warn' : 'tone-bad'">{{ recovery == null ? '—' : Math.round(recovery) }}</p>
-        <p class="fine">{{ recovery == null ? 'Sync WHOOP to score it' : recoveryTone(recovery) === 'green' ? 'In a good band' : recoveryTone(recovery) === 'yellow' ? 'Middle band' : 'Low band' }}</p>
+        <p class="stat-sm glow" :class="recovery == null ? '' : recoveryTone(recovery) === 'green' ? 'tone-good' : recoveryTone(recovery) === 'yellow' ? 'tone-warn' : 'tone-bad'">{{ recovery == null ? '—' : `${Math.round(recovery)}%` }}</p>
+        <p class="fine">{{ recovery == null ? 'Sync WHOOP to score it' : recoveryTone(recovery) === 'green' ? 'High band' : recoveryTone(recovery) === 'yellow' ? 'Middle band' : 'Low band' }}</p>
       </RouterLink>
       <RouterLink class="card trend" :to="{ name: 'stats', query: { focus: 'week' } }">
-        <p class="kicker">Week</p>
-        <p class="stat-sm glow tone-week">{{ summary ? formatKm(summary.actualRunningMetres) : '—' }}</p>
+        <p class="kicker">This week</p>
+        <p class="stat-sm glow tone-week">{{ summary ? formatKm(summary.actualRunningMetres) : '—' }} <span v-if="summary" class="stat-unit">km</span></p>
         <p class="fine">{{ summary ? `of ${formatKm(summary.plannedMetres)} km planned` : 'No week open' }}</p>
       </RouterLink>
-      <RouterLink class="card trend" :to="{ name: 'stats', query: { focus: 'load' } }">
-        <p class="kicker">Load</p>
-        <p class="stat-sm glow tone-strain">{{ weekLoad ?? '—' }}</p>
-        <p class="fine"><span class="tone-race glow">{{ days >= 0 ? days : 0 }} days</span> · {{ goalPace }}</p>
+      <button type="button" class="card trend" @click="loadOpen = true">
+        <p class="kicker">7-day load</p>
+        <p class="stat-sm glow tone-strain">{{ sevenDay.total == null ? '—' : formatLoad(sevenDay.total) }}</p>
+        <p class="fine">{{ loadBandCopy(sevenDay.band) }}</p>
+      </button>
+      <RouterLink class="card trend" :to="{ name: 'progress' }">
+        <p class="kicker">Race</p>
+        <p class="stat-sm glow tone-race">
+          <template v-if="days > 0">{{ days }} <span class="stat-unit">days</span></template>
+          <template v-else-if="days === 0">Today</template>
+          <template v-else>Passed</template>
+        </p>
+        <p class="fine">{{ formatUkDate(planner.data.race.date) }} · goal {{ goalPace }}</p>
       </RouterLink>
     </section>
 
-    <RouterLink class="btn btn-ghost" :to="{ name: 'calendar' }">Open the week</RouterLink>
+    <RouterLink class="btn btn-tertiary btn-stretch" :to="{ name: 'calendar' }">Open the week</RouterLink>
+
+    <div v-if="loadOpen" class="modal-back" @click.self="loadOpen = false">
+      <div class="modal" role="dialog" aria-modal="true" aria-labelledby="load-title">
+        <p class="kicker">Garmin</p>
+        <h2 id="load-title">7-day load</h2>
+        <p class="stat glow tone-strain">{{ sevenDay.total == null ? '—' : formatLoad(sevenDay.total) }}</p>
+        <p>{{ loadBandCopy(sevenDay.band) }}.</p>
+        <p>
+          This adds Garmin’s Training Load on each activity from {{ formatUkDate(sevenDay.from) }} to {{ formatUkDate(sevenDay.to) }}.
+          Garmin estimates that number from EPOC for the activity. WHOOP strain is not included, and a day with no Garmin activity adds nothing.
+        </p>
+        <ul v-if="sevenDay.activities.length" class="load-list">
+          <li v-for="activity in sevenDay.activities" :key="activity.id">
+            <span>{{ formatUkShort(activity.date) }} · {{ activity.name }}</span>
+            <strong>{{ formatLoad(activity.trainingLoad) }}</strong>
+          </li>
+        </ul>
+        <p v-else class="fine">Nothing to add yet. Sync Garmin or import an activity export that includes Training Load.</p>
+        <p class="fine">
+          Reading guide for this block, while long runs are still building on two or three runs a week.
+          It is not a medical limit, and it is not Garmin’s personal optimal range.
+          Under {{ LOAD_LIGHT_BELOW }} is light, {{ LOAD_LIGHT_BELOW }}–{{ LOAD_STEADY_MAX }} is steady, and over {{ LOAD_STEADY_MAX }} is heavier than a usual week here.
+          The ring fills from 0 to {{ SEVEN_DAY_LOAD_SCALE }}. Above that it stays full and the number is still the real sum.
+        </p>
+        <RouterLink class="btn btn-tertiary btn-stretch" :to="{ name: 'stats', query: { focus: 'load' } }" @click="loadOpen = false">Weekly chart</RouterLink>
+        <button type="button" class="btn btn-secondary btn-full" @click="loadOpen = false">Close</button>
+      </div>
+    </div>
   </div>
 </template>

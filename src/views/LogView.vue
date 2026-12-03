@@ -236,7 +236,7 @@ function addRep(): void {
           <label class="field"><span>Recovery seconds</span><input v-model="rep.recovery" inputmode="numeric" /></label>
           <label class="field"><span>Rep notes</span><input v-model="rep.notes" /></label>
         </div>
-        <button type="button" class="btn btn-ghost" @click="addRep">Add rep</button>
+        <button type="button" class="btn btn-secondary" @click="addRep">Add rep</button>
         <label class="field"><span>Carbohydrate taken (g)</span><input v-model="form.carbGrams" inputmode="decimal" /></label>
         <label class="field"><span>Fluid (ml), if you measured it</span><input v-model="form.fluidMl" inputmode="numeric" /></label>
         <label class="field"><span>Gut tolerance</span><input v-model="form.tolerance" /></label>
@@ -244,6 +244,6 @@ function addRep(): void {
     </details>
     <p v-if="error" class="error" role="alert">{{ error }}</p>
     <button class="btn btn-primary" type="submit">Save log</button>
-    <RouterLink class="btn btn-ghost" :to="{ name: 'today' }">Cancel</RouterLink>
+    <RouterLink class="btn btn-secondary" :to="{ name: 'today' }">Cancel</RouterLink>
   </form>
 </template>

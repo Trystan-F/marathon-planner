@@ -22,7 +22,7 @@ const facts = computed(() => {
   if (current.cadenceSpm != null) rows.push({ label: 'Cadence', value: String(current.cadenceSpm) });
   if (current.elevationGainMetres != null) rows.push({ label: 'Ascent', value: `${current.elevationGainMetres} m` });
   if (current.trainingEffect != null) rows.push({ label: 'Effect', value: String(current.trainingEffect) });
-  if (current.trainingLoad != null) rows.push({ label: 'Load', value: String(current.trainingLoad) });
+  if (current.trainingLoad != null) rows.push({ label: 'Training load', value: String(current.trainingLoad) });
   if (current.vo2Max != null) rows.push({ label: 'VO2 max', value: String(current.vo2Max) });
   if (current.recoveryPct != null) rows.push({ label: 'Recovery', value: `${current.recoveryPct}%` });
   if (current.hrvMs != null) rows.push({ label: 'HRV', value: `${current.hrvMs} ms` });
@@ -56,12 +56,12 @@ const facts = computed(() => {
     <section v-if="link" class="card stack">
       <h2>On the plan</h2>
       <p v-if="session">Linked to {{ session.type }} on {{ formatUkDate(session.date) }}. Planned distance was not changed.</p>
-      <button type="button" class="btn btn-ghost" @click="planner.undoActivityMatch(link.id)">Undo this link</button>
+      <button type="button" class="btn btn-secondary" @click="planner.undoActivityMatch(link.id)">Undo this link</button>
     </section>
-    <RouterLink class="btn btn-ghost" :to="{ name: 'stats' }">Back to stats</RouterLink>
+    <RouterLink class="btn btn-tertiary btn-stretch" :to="{ name: 'stats' }">Back to stats</RouterLink>
   </article>
   <section v-else class="card">
     <h1>Activity not found</h1>
-    <RouterLink class="btn btn-primary" :to="{ name: 'stats' }">Back to stats</RouterLink>
+    <RouterLink class="btn btn-tertiary btn-stretch" :to="{ name: 'stats' }">Back to stats</RouterLink>
   </section>
 </template>
