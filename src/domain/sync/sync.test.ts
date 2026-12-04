@@ -180,6 +180,85 @@ describe('sync worker', () => {
     expect(await store.getMfa()).toBeNull();
   });
 
+  it('refreshes a WHOOP token, stores the rotated refresh token, and pages cycles with limit 25', async () => {
+    const store = createMemorySyncStore();
+    await store.putToken({ provider: 'garmin', accessToken: jwt(Math.floor(Date.now() / 1000) + 7200), refreshToken: 'g', expiresAt: Math.floor(Date.now() / 1000) + 7200, athleteId: null, clientId: 'gcm' });
+    await store.putToken({ provider: 'whoop', accessToken: 'old-access', refreshToken: 'old-refresh', expiresAt: 1, athleteId: null, clientId: null });
+    const urls: string[] = [];
+    const fetchImpl: typeof fetch = async (input, init) => {
+      const url = String(input);
+      urls.push(url);
+      if (url.includes('/activitylist-service/')) return Response.json([]);
+      if (url.includes('/oauth/oauth2/token')) {
+        expect(String(init?.body)).toContain('refresh_token=old-refresh');
+        return Response.json({ access_token: 'new-access', refresh_token: 'rotated-refresh', expires_in: 3600 });
+      }
+      if (url.includes('/v2/cycle') && !url.includes('nextToken')) {
+        return Response.json({ records: [{ id: 1, start: '2026-12-01T07:00:00Z', score: { strain: 8 } }], next_token: 'page-2' });
+      }
+      if (url.includes('/v2/cycle') && url.includes('nextToken=page-2')) return Response.json({ records: [] });
+      if (url.includes('/v2/')) return Response.json({ records: [] });
+      return new Response('missing', { status: 404 });
+    };
+    const response = await handleSyncRequest(authed('/sync', { method: 'POST', body: JSON.stringify({ since: '2026-11-30' }) }), store, secrets, fetchImpl);
+    const body = (await response.json()) as { warnings: string[]; whoop?: { lastError: string | null } };
+    expect(body.warnings.filter((item) => item.includes('/v2/cycle'))).toEqual([]);
+    const first = new URL(urls.find((item) => item.includes('/v2/cycle') && !item.includes('nextToken')) ?? '');
+    expect(first.searchParams.get('limit')).toBe('25');
+    expect(first.searchParams.get('start')).toBe('2026-11-30T00:00:00Z');
+    expect(first.searchParams.get('end')).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/);
+    const second = urls.find((item) => item.includes('nextToken=page-2')) ?? '';
+    expect(second).not.toContain('start=');
+    expect((await store.getToken('whoop'))?.refreshToken).toBe('rotated-refresh');
+    expect((await store.getToken('whoop'))?.accessToken).toBe('new-access');
+  });
+
+  it('does not call WHOOP with a dead token when refresh fails, and says to reconnect', async () => {
+    const store = createMemorySyncStore();
+    await store.putToken({ provider: 'garmin', accessToken: jwt(Math.floor(Date.now() / 1000) + 7200), refreshToken: 'g', expiresAt: Math.floor(Date.now() / 1000) + 7200, athleteId: null, clientId: 'gcm' });
+    await store.putToken({ provider: 'whoop', accessToken: 'old-access', refreshToken: 'old-refresh', expiresAt: 1, athleteId: null, clientId: null });
+    const urls: string[] = [];
+    const fetchImpl: typeof fetch = async (input) => {
+      const url = String(input);
+      urls.push(url);
+      if (url.includes('/activitylist-service/')) return Response.json([]);
+      if (url.includes('/oauth/oauth2/token')) return new Response('invalid_grant', { status: 400 });
+      return Response.json({ records: [] });
+    };
+    const response = await handleSyncRequest(authed('/sync', { method: 'POST', body: JSON.stringify({ since: '2026-11-30' }) }), store, secrets, fetchImpl);
+    const body = (await response.json()) as { warnings: string[] };
+    expect(body.warnings).toContain('WHOOP token refresh returned HTTP 400. Reconnect WHOOP in Settings → Connections.');
+    expect(urls.some((item) => item.includes('/v2/cycle'))).toBe(false);
+    expect((await store.getToken('whoop'))?.refreshToken).toBe('old-refresh');
+    expect((await store.getSyncState('whoop')).lastError).toMatch(/HTTP 400/);
+  });
+
+  it('reports the cycle HTTP status and whether reconnecting helps', async () => {
+    const store = createMemorySyncStore();
+    const garmin = { provider: 'garmin' as const, accessToken: jwt(Math.floor(Date.now() / 1000) + 7200), refreshToken: 'g', expiresAt: Math.floor(Date.now() / 1000) + 7200, athleteId: null, clientId: 'gcm' };
+    await store.putToken(garmin);
+    await store.putToken({ provider: 'whoop', accessToken: 'live-access', refreshToken: 'refresh', expiresAt: Math.floor(Date.now() / 1000) + 3600, athleteId: null, clientId: null });
+    const fetchImpl: typeof fetch = async (input) => {
+      const url = String(input);
+      if (url.includes('/activitylist-service/')) return Response.json([]);
+      if (url.includes('/v2/cycle')) return new Response('no', { status: 401 });
+      if (url.includes('/v2/')) return Response.json({ records: [] });
+      return new Response('missing', { status: 404 });
+    };
+    const response = await handleSyncRequest(authed('/sync', { method: 'POST', body: JSON.stringify({ since: '2026-11-30' }) }), store, secrets, fetchImpl);
+    const body = (await response.json()) as { warnings: string[] };
+    expect(body.warnings).toContain('WHOOP /v2/cycle returned HTTP 401. Reconnect WHOOP in Settings → Connections.');
+    const denied = await handleSyncRequest(authed('/sync', { method: 'POST', body: JSON.stringify({ since: '2026-11-30' }) }), store, secrets, async (input) => {
+      const url = String(input);
+      if (url.includes('/activitylist-service/')) return Response.json([]);
+      if (url.includes('/v2/cycle')) return new Response('bad', { status: 400 });
+      if (url.includes('/v2/')) return Response.json({ records: [] });
+      return new Response('missing', { status: 404 });
+    });
+    const again = (await denied.json()) as { warnings: string[] };
+    expect(again.warnings).toContain('WHOOP /v2/cycle returned HTTP 400. Reconnect will not fix this.');
+  });
+
   it('rejects a bad WHOOP webhook signature', async () => {
     const raw = JSON.stringify({ id: 'sleep-1', type: 'sleep.updated' });
     const timestamp = '1700000000000';

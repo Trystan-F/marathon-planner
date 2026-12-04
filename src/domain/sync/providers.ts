@@ -45,7 +45,18 @@ export async function exchangeWhoopCode(fetchImpl: FetchLike, secrets: ProviderS
     grant_type: 'authorization_code',
     redirect_uri: redirectUri,
   });
-  return readWhoopToken(await fetchImpl(WHOOP_TOKEN, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body }));
+  const response = await fetchImpl(WHOOP_TOKEN, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body });
+  if (!response.ok) throw new Error(`WHOOP token exchange returned HTTP ${response.status}. Reconnect WHOOP in Settings → Connections.`);
+  const payload = (await response.json()) as { access_token?: string; refresh_token?: string; expires_in?: number };
+  if (!payload.access_token || !payload.refresh_token) throw new Error('WHOOP did not return tokens. Reconnect WHOOP in Settings → Connections.');
+  return {
+    provider: 'whoop',
+    accessToken: payload.access_token,
+    refreshToken: payload.refresh_token,
+    expiresAt: Math.floor(Date.now() / 1000) + (payload.expires_in ?? 3600),
+    athleteId: null,
+    clientId: null,
+  };
 }
 
 export async function syncGarmin(
@@ -98,9 +109,11 @@ export async function syncGarmin(
 
 export async function syncWhoop(store: SyncStore, fetchImpl: FetchLike, secrets: ProviderSecrets, since: string): Promise<{ activities: StoredActivity[]; warnings: string[] }> {
   const warnings: string[] = [];
-  const token = await freshWhoop(store, fetchImpl, secrets);
-  if (!token) return { activities: [], warnings: ['WHOOP is not connected.'] };
-  const start = `${since}T00:00:00.000Z`;
+  const fresh = await freshWhoop(store, fetchImpl, secrets);
+  if (fresh.warning) return { activities: [], warnings: [fresh.warning] };
+  if (!fresh.token) return { activities: [], warnings: ['WHOOP is not connected.'] };
+  const token = fresh.token;
+  const start = `${since}T00:00:00Z`;
   const cycles = await whoopPages<WhoopCycle>(fetchImpl, token.accessToken, '/v2/cycle', start, warnings);
   const recoveries = await whoopPages<WhoopRecovery>(fetchImpl, token.accessToken, '/v2/recovery', start, warnings);
   const sleeps = await whoopPages<WhoopSleep>(fetchImpl, token.accessToken, '/v2/activity/sleep', start, warnings);
@@ -111,8 +124,9 @@ export async function syncWhoop(store: SyncStore, fetchImpl: FetchLike, secrets:
 }
 
 export async function syncWhoopResource(store: SyncStore, fetchImpl: FetchLike, secrets: ProviderSecrets, kind: 'sleep' | 'workout' | 'recovery', id: string): Promise<void> {
-  const token = await freshWhoop(store, fetchImpl, secrets);
-  if (!token) return;
+  const fresh = await freshWhoop(store, fetchImpl, secrets);
+  if (!fresh.token) return;
+  const token = fresh.token;
   const headers = { Authorization: `Bearer ${token.accessToken}` };
   if (kind === 'workout') {
     const response = await fetchImpl(`${WHOOP_API}/v2/activity/workout/${id}`, { headers });
@@ -175,35 +189,54 @@ async function saveGarminTokens(store: SyncStore, tokens: { accessToken: string;
   });
 }
 
+/** WHOOP collection queries use UTC instants. Fractional seconds are omitted; their page-2 example sends nextToken alone. */
+export function whoopInstant(value: string): string {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return value.replace(/\.\d{3}Z$/, 'Z');
+  return date.toISOString().replace(/\.\d{3}Z$/, 'Z');
+}
+
+export function whoopReadWarning(path: string, status: number): string {
+  const reconnect = status === 401 || status === 403;
+  const action = reconnect
+    ? 'Reconnect WHOOP in Settings → Connections.'
+    : 'Reconnect will not fix this.';
+  return `WHOOP ${path} returned HTTP ${status}. ${action}`;
+}
+
 async function whoopPages<T>(fetchImpl: FetchLike, accessToken: string, path: string, start: string, warnings: string[]): Promise<T[]> {
   const rows: T[] = [];
   let next: string | null = null;
+  const end = whoopInstant(new Date().toISOString());
   for (let page = 0; page < 8; page += 1) {
     const url = new URL(`${WHOOP_API}${path}`);
     url.searchParams.set('limit', '25');
-    url.searchParams.set('start', start);
     if (next) url.searchParams.set('nextToken', next);
-    const response = await fetchImpl(url.toString(), { headers: { Authorization: `Bearer ${accessToken}` } });
+    else {
+      url.searchParams.set('start', whoopInstant(start));
+      url.searchParams.set('end', end);
+    }
+    const response = await fetchImpl(url.toString(), { headers: { Authorization: `Bearer ${accessToken}`, Accept: 'application/json' } });
     if (response.status === 429) {
       warnings.push('WHOOP rate limit reached. The next sync will continue.');
       break;
     }
     if (!response.ok) {
-      warnings.push(`WHOOP ${path} could not be read.`);
+      warnings.push(whoopReadWarning(path, response.status));
       break;
     }
-    const payload = (await response.json()) as { records?: T[]; next_token?: string | null };
+    const payload = (await response.json()) as { records?: T[]; next_token?: string | null; nextToken?: string | null };
     rows.push(...(payload.records ?? []));
-    next = payload.next_token ?? null;
+    next = payload.next_token ?? payload.nextToken ?? null;
     if (!next) break;
   }
   return rows;
 }
 
-async function freshWhoop(store: SyncStore, fetchImpl: FetchLike, secrets: ProviderSecrets): Promise<TokenRow | null> {
+async function freshWhoop(store: SyncStore, fetchImpl: FetchLike, secrets: ProviderSecrets): Promise<{ token: TokenRow | null; warning: string | null }> {
   const current = await store.getToken('whoop');
-  if (!current) return null;
-  if (current.expiresAt * 1000 > Date.now() + 60_000) return current;
+  if (!current) return { token: null, warning: null };
+  if (current.expiresAt * 1000 > Date.now() + 60_000) return { token: current, warning: null };
   const body = new URLSearchParams({
     client_id: secrets.whoopClientId,
     client_secret: secrets.whoopClientSecret,
@@ -211,24 +244,23 @@ async function freshWhoop(store: SyncStore, fetchImpl: FetchLike, secrets: Provi
     refresh_token: current.refreshToken,
   });
   const response = await fetchImpl(WHOOP_TOKEN, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body });
-  if (!response.ok) return current;
-  const next = await readWhoopToken(response);
-  await store.putToken(next);
-  return next;
-}
-
-async function readWhoopToken(response: Response): Promise<TokenRow> {
-  if (!response.ok) throw new Error('WHOOP token exchange failed.');
+  if (!response.ok) {
+    return { token: null, warning: `WHOOP token refresh returned HTTP ${response.status}. Reconnect WHOOP in Settings → Connections.` };
+  }
   const payload = (await response.json()) as { access_token?: string; refresh_token?: string; expires_in?: number };
-  if (!payload.access_token || !payload.refresh_token) throw new Error('WHOOP did not return tokens.');
-  return {
+  if (!payload.access_token) {
+    return { token: null, warning: `WHOOP token refresh returned HTTP ${response.status} without an access token. Reconnect WHOOP in Settings → Connections.` };
+  }
+  const next: TokenRow = {
     provider: 'whoop',
     accessToken: payload.access_token,
-    refreshToken: payload.refresh_token,
+    refreshToken: payload.refresh_token || current.refreshToken,
     expiresAt: Math.floor(Date.now() / 1000) + (payload.expires_in ?? 3600),
-    athleteId: null,
-    clientId: null,
+    athleteId: current.athleteId,
+    clientId: current.clientId,
   };
+  await store.putToken(next);
+  return { token: next, warning: null };
 }
 
 function readSplits(payload: unknown): GarminSplit[] {
