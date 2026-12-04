@@ -363,7 +363,8 @@ export const usePlanner = defineStore('planner', () => {
         data.value.profile.defaultShoeId,
       );
       data.value.sync.lastSyncedAt = result.syncedAt;
-      syncMessage.value = result.warnings[0] ?? null;
+      const whoopWarning = result.warnings.find((item) => item.startsWith('WHOOP'));
+      syncMessage.value = whoopWarning ?? result.warnings[0] ?? null;
     } catch (error) {
       syncMessage.value = error instanceof Error ? error.message : 'Sync failed.';
     } finally {

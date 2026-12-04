@@ -124,7 +124,13 @@ async function runSync(store: SyncStore, secrets: SyncSecrets, fetchImpl: FetchL
     try {
       const result = await syncWhoop(store, fetchImpl, secrets, since);
       warnings.push(...result.warnings);
-      await store.putSyncState('whoop', { lastSyncedAt: new Date().toISOString(), lastError: null, needsCode: false });
+      const failure = result.warnings.find((item) => item.startsWith('WHOOP')) ?? null;
+      const previous = await store.getSyncState('whoop');
+      await store.putSyncState('whoop', {
+        lastSyncedAt: failure ? previous.lastSyncedAt : new Date().toISOString(),
+        lastError: failure,
+        needsCode: false,
+      });
     } catch (error) {
       const message = error instanceof Error ? error.message : 'WHOOP sync failed.';
       const previous = await store.getSyncState('whoop');
