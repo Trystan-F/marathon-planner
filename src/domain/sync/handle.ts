@@ -1,4 +1,5 @@
-import { syncGarmin, syncWhoop, syncWhoopResource, exchangeWhoopCode, whoopAuthorizeUrl, finishGarminMfa, type FetchLike, type ProviderSecrets } from './providers';
+import { isGarminRunningWorkout } from '../garminWorkout';
+import { syncGarmin, syncWhoop, syncWhoopResource, exchangeWhoopCode, whoopAuthorizeUrl, finishGarminMfa, sendPlannedWorkout, type FetchLike, type ProviderSecrets } from './providers';
 import type { Provider, SyncStore } from './store';
 
 export const ALLOWED_ORIGIN = 'https://trystan-f.github.io';
@@ -17,6 +18,7 @@ export async function handleSyncRequest(request: Request, store: SyncStore, secr
   if (!authorized(request, secrets.accessToken)) return json({ error: 'Unauthorized.' }, 401, request);
   if (url.pathname === '/oauth/whoop/start' && request.method === 'POST') return startWhoop(url, store, secrets, request);
   if (url.pathname === '/garmin/code' && request.method === 'POST') return garminCode(request, store, fetchImpl);
+  if (url.pathname === '/garmin/workout' && request.method === 'POST') return sendWorkout(request, store, secrets, fetchImpl, loginDelayMs);
   if (url.pathname === '/status' && request.method === 'GET') return status(store, secrets, request);
   if (url.pathname === '/disconnect' && request.method === 'POST') return disconnect(request, store);
   if (url.pathname === '/sync' && request.method === 'POST') return sync(request, store, secrets, fetchImpl, loginDelayMs);
@@ -66,6 +68,36 @@ async function garminCode(request: Request, store: SyncStore, fetchImpl: FetchLi
     return json({ error: message }, 400, request);
   }
   return json({ ok: true }, 200, request);
+}
+
+async function sendWorkout(request: Request, store: SyncStore, secrets: SyncSecrets, fetchImpl: FetchLike, loginDelayMs: number): Promise<Response> {
+  const raw = await request.text();
+  if (raw.length > 100_000) return json({ ok: false, error: 'That workout is too large to send.' }, 400, request);
+  let body: { workout?: unknown; date?: unknown };
+  try {
+    body = JSON.parse(raw) as { workout?: unknown; date?: unknown };
+  } catch {
+    return json({ ok: false, error: 'The workout body was not JSON.' }, 400, request);
+  }
+  if (typeof body.date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(body.date)) {
+    return json({ ok: false, error: 'Send the session date as YYYY-MM-DD. A moved session uses its current date.' }, 400, request);
+  }
+  if (!isGarminRunningWorkout(body.workout)) {
+    return json({ ok: false, error: 'Only a running workout in min/km can be sent. Kilometres per hour are not sent to Garmin.' }, 400, request);
+  }
+  try {
+    const result = await sendPlannedWorkout(store, fetchImpl, secrets, body.workout, body.date, loginDelayMs);
+    if (!result.ok) {
+      const previous = await store.getSyncState('garmin');
+      await store.putSyncState('garmin', { lastSyncedAt: previous.lastSyncedAt, lastError: result.error, needsCode: true });
+      return json(result, 401, request);
+    }
+    return json(result, 200, request);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'Garmin send failed.';
+    const status = /HTTP 429|rate limit/i.test(message) ? 429 : /captcha|HTTP 403|blocked/i.test(message) ? 403 : 400;
+    return json({ ok: false, error: message }, status, request);
+  }
 }
 
 async function status(store: SyncStore, secrets: SyncSecrets, request: Request): Promise<Response> {
