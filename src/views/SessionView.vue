@@ -4,25 +4,23 @@ import { RouterLink, useRoute } from 'vue-router';
 import { isValidDate } from '../domain/dates';
 import { estimatedSessionSeconds } from '../domain/completion';
 import { breakfastReminder, estimateFuel, fuelBand, waterReminder } from '../domain/fuel';
+import GarminSendStatus from '../components/GarminSendStatus.vue';
 import PaceText from '../components/PaceText.vue';
+import { useGarminSend } from '../composables/useGarminSend';
 import { formatDuration, formatKm, formatUkDate, weekdayLong } from '../domain/format';
 import { RUN_LABEL, sessionStatusLabel } from '../domain/labels';
 import { paceSecondsPerKm } from '../domain/pace';
 import { moveWarnings } from '../domain/schedule';
 import { fitFileName, sessionToFitFile } from '../domain/fitWorkout';
-import { sessionToGarminWorkout } from '../domain/garminWorkout';
-import { sendGarminWorkout, submitGarminCode } from '../domain/sync/client';
 import { primaryPace, stepParts, workoutToPlainText } from '../domain/workout';
 import { usePlanner } from '../stores/planner';
 import type { WorkoutStep } from '../domain/types';
 
 const route = useRoute();
 const planner = usePlanner();
+const garmin = useGarminSend();
+const { status: garminStatus, message: garminMessage, lines: garminLines, mfaCode, mfaMethod, sendSession, afterMove, submitCode } = garmin;
 const copyState = ref('');
-const garminStatus = ref<'' | 'sending' | 'done' | 'error' | 'mfa'>('');
-const garminMessage = ref('');
-const mfaCode = ref('');
-const mfaMethod = ref('email');
 const moveDate = ref('');
 const warnings = ref<string[]>([]);
 const notes = ref('');
@@ -96,63 +94,6 @@ function downloadFit(): void {
   URL.revokeObjectURL(url);
 }
 
-async function sendGarmin(): Promise<void> {
-  if (!session.value) return;
-  const base = planner.data.sync.workerUrl.trim();
-  const token = planner.data.sync.accessToken.trim();
-  if (!base.startsWith('https://') || !token) {
-    garminStatus.value = 'error';
-    garminMessage.value = 'Add the worker URL and access token in Settings → Connections before sending.';
-    return;
-  }
-  let workout;
-  try {
-    workout = sessionToGarminWorkout(session.value);
-  } catch (error) {
-    garminStatus.value = 'error';
-    garminMessage.value = error instanceof Error ? error.message : 'This session could not be mapped.';
-    return;
-  }
-  garminStatus.value = 'sending';
-  garminMessage.value = '';
-  try {
-    const result = await sendGarminWorkout(base, token, workout, session.value.date);
-    if (!result.body.ok && result.body.code === 'mfa_required') {
-      garminStatus.value = 'mfa';
-      mfaMethod.value = result.body.method || 'email';
-      garminMessage.value = result.body.error;
-      return;
-    }
-    if (!result.body.ok) {
-      garminStatus.value = 'error';
-      garminMessage.value = result.body.error;
-      return;
-    }
-    garminStatus.value = 'done';
-    garminMessage.value = `Sent. Workout ${result.body.workoutId} is on ${result.body.date} in Garmin Connect. Sync the watch, or use Send to device in Garmin Connect.`;
-  } catch {
-    garminStatus.value = 'error';
-    garminMessage.value = 'The worker could not be reached. Check the URL in Settings → Connections.';
-  }
-}
-
-async function submitMfa(): Promise<void> {
-  const base = planner.data.sync.workerUrl.trim();
-  const token = planner.data.sync.accessToken.trim();
-  const code = mfaCode.value.trim();
-  if (!code || !base.startsWith('https://') || !token) return;
-  garminStatus.value = 'sending';
-  try {
-    await submitGarminCode(base, token, code);
-  } catch (error) {
-    garminStatus.value = 'mfa';
-    garminMessage.value = error instanceof Error ? error.message : 'Garmin did not accept that verification code.';
-    return;
-  }
-  mfaCode.value = '';
-  await sendGarmin();
-}
-
 async function copyWorkout(): Promise<void> {
   if (!session.value) return;
   const text = workoutToPlainText(session.value);
@@ -164,7 +105,7 @@ async function copyWorkout(): Promise<void> {
   }
 }
 
-function previewMove(): void {
+async function previewMove(): Promise<void> {
   if (!session.value || !isValidDate(moveDate.value)) return;
   warnings.value = moveWarnings({
     session: session.value,
@@ -173,13 +114,19 @@ function previewMove(): void {
     commitments: planner.data.commitments,
     overrides: planner.data.overrides,
   });
-  if (warnings.value.length === 0) planner.moveSession(session.value.id, moveDate.value);
+  if (warnings.value.length === 0) await relocate(session.value.id, moveDate.value);
 }
 
-function confirmMove(): void {
+async function confirmMove(): Promise<void> {
   if (!session.value || !isValidDate(moveDate.value)) return;
-  planner.moveSession(session.value.id, moveDate.value);
+  await relocate(session.value.id, moveDate.value);
+}
+
+async function relocate(sessionId: string, date: string): Promise<void> {
+  const previous = planner.data.sessions.find((item) => item.id === sessionId)?.date ?? date;
+  planner.moveSession(sessionId, date);
   warnings.value = [];
+  await afterMove(sessionId, previous);
 }
 
 function saveNotes(): void {
@@ -228,7 +175,7 @@ function saveNotes(): void {
     </section>
     <div class="cluster actions no-print">
       <button type="button" class="btn btn-primary" @click="planner.setDone(session.id, !done)">{{ done ? 'Mark not done' : 'Mark done' }}</button>
-      <button type="button" class="btn btn-secondary" :disabled="garminStatus === 'sending'" @click="sendGarmin">Send to Garmin</button>
+      <button type="button" class="btn btn-secondary" :disabled="garminStatus === 'sending'" @click="session && sendSession(session)">Send to Garmin</button>
       <RouterLink class="btn btn-secondary" :to="{ name: 'treadmill', params: { id: session.id } }">Treadmill</RouterLink>
       <details class="menu">
         <summary class="btn btn-secondary">More</summary>
@@ -241,11 +188,14 @@ function saveNotes(): void {
         </div>
       </details>
     </div>
-    <p v-if="garminMessage" class="banner" :class="garminStatus === 'error' ? 'banner-stop' : garminStatus === 'done' ? 'banner-info' : 'banner-warn'" role="status">{{ garminMessage }}</p>
-    <form v-if="garminStatus === 'mfa'" class="card stack no-print" @submit.prevent="submitMfa">
-      <label class="field"><span>Garmin verification code ({{ mfaMethod }})</span><input v-model="mfaCode" inputmode="numeric" autocomplete="one-time-code" /></label>
-      <button class="btn btn-primary" type="submit">Verify and send</button>
-    </form>
+    <GarminSendStatus
+      v-model="mfaCode"
+      :status="garminStatus"
+      :message="garminMessage"
+      :lines="garminLines"
+      :mfa-method="mfaMethod"
+      @submit="submitCode"
+    />
     <p class="fine">Copy the steps into Garmin Connect yourself, or download the .FIT file. Send to Garmin uses the worker in Settings → Connections and does not put a Garmin password in this browser.</p>
     <pre v-if="copyState" class="card fine">{{ copyState }}</pre>
 

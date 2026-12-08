@@ -303,6 +303,16 @@ export const usePlanner = defineStore('planner', () => {
     if (!data.value.dismissedActivityMatches.includes(key)) data.value.dismissedActivityMatches.push(key);
   }
 
+  function rememberGarmin(sessionId: string, link: { workoutId: number; scheduleId: number | null; scheduledDate: string }): void {
+    const session = data.value.sessions.find((item) => item.id === sessionId);
+    if (!session) return;
+    session.garmin = {
+      workoutId: link.workoutId,
+      scheduleId: link.scheduleId,
+      scheduledDate: link.scheduledDate,
+    };
+  }
+
   function undoActivityMatch(applicationId: string): void {
     const application = data.value.activityApplications.find((item) => item.id === applicationId);
     if (!application || application.undone) return;
@@ -438,6 +448,7 @@ export const usePlanner = defineStore('planner', () => {
     addCross,
     removeCross,
     importActivityFiles,
+    rememberGarmin,
     confirmActivityMatch,
     dismissActivityMatch,
     undoActivityMatch,

@@ -1,5 +1,5 @@
-import { isGarminRunningWorkout } from '../garminWorkout';
-import { syncGarmin, syncWhoop, syncWhoopResource, exchangeWhoopCode, whoopAuthorizeUrl, finishGarminMfa, sendPlannedWorkout, type FetchLike, type ProviderSecrets } from './providers';
+import { isGarminRunningWorkout, type GarminWorkout } from '../garminWorkout';
+import { syncGarmin, syncWhoop, syncWhoopResource, exchangeWhoopCode, whoopAuthorizeUrl, finishGarminMfa, sendPlannedWorkout, sendPlannedWorkouts, type FetchLike, type GarminSendItem, type ProviderSecrets } from './providers';
 import type { Provider, SyncStore } from './store';
 
 export const ALLOWED_ORIGIN = 'https://trystan-f.github.io';
@@ -19,6 +19,7 @@ export async function handleSyncRequest(request: Request, store: SyncStore, secr
   if (url.pathname === '/oauth/whoop/start' && request.method === 'POST') return startWhoop(url, store, secrets, request);
   if (url.pathname === '/garmin/code' && request.method === 'POST') return garminCode(request, store, fetchImpl);
   if (url.pathname === '/garmin/workout' && request.method === 'POST') return sendWorkout(request, store, secrets, fetchImpl, loginDelayMs);
+  if (url.pathname === '/garmin/workouts' && request.method === 'POST') return sendWorkouts(request, store, secrets, fetchImpl, loginDelayMs);
   if (url.pathname === '/status' && request.method === 'GET') return status(store, secrets, request);
   if (url.pathname === '/disconnect' && request.method === 'POST') return disconnect(request, store);
   if (url.pathname === '/sync' && request.method === 'POST') return sync(request, store, secrets, fetchImpl, loginDelayMs);
@@ -73,31 +74,97 @@ async function garminCode(request: Request, store: SyncStore, fetchImpl: FetchLi
 async function sendWorkout(request: Request, store: SyncStore, secrets: SyncSecrets, fetchImpl: FetchLike, loginDelayMs: number): Promise<Response> {
   const raw = await request.text();
   if (raw.length > 100_000) return json({ ok: false, error: 'That workout is too large to send.' }, 400, request);
-  let body: { workout?: unknown; date?: unknown };
+  const parsed = parseJson(raw);
+  if (!parsed.ok) return json({ ok: false, error: parsed.error }, 400, request);
+  const item = parseSendItem(parsed.value, 'session');
+  if (!item.ok) return json({ ok: false, error: item.error }, 400, request);
   try {
-    body = JSON.parse(raw) as { workout?: unknown; date?: unknown };
-  } catch {
-    return json({ ok: false, error: 'The workout body was not JSON.' }, 400, request);
-  }
-  if (typeof body.date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(body.date)) {
-    return json({ ok: false, error: 'Send the session date as YYYY-MM-DD. A moved session uses its current date.' }, 400, request);
-  }
-  if (!isGarminRunningWorkout(body.workout)) {
-    return json({ ok: false, error: 'Only a running workout in min/km can be sent. Kilometres per hour are not sent to Garmin.' }, 400, request);
-  }
-  try {
-    const result = await sendPlannedWorkout(store, fetchImpl, secrets, body.workout, body.date, loginDelayMs);
-    if (!result.ok) {
-      const previous = await store.getSyncState('garmin');
-      await store.putSyncState('garmin', { lastSyncedAt: previous.lastSyncedAt, lastError: result.error, needsCode: true });
-      return json(result, 401, request);
-    }
+    const result = await sendPlannedWorkout(store, fetchImpl, secrets, item.item.workout, item.item.date, loginDelayMs, item.item);
+    if (!result.ok) return mfaResponse(store, result, request);
     return json(result, 200, request);
   } catch (error) {
-    const message = error instanceof Error ? error.message : 'Garmin send failed.';
-    const status = /HTTP 429|rate limit/i.test(message) ? 429 : /captcha|HTTP 403|blocked/i.test(message) ? 403 : 400;
-    return json({ ok: false, error: message }, status, request);
+    return garminFailure(error, request);
   }
+}
+
+async function sendWorkouts(request: Request, store: SyncStore, secrets: SyncSecrets, fetchImpl: FetchLike, loginDelayMs: number): Promise<Response> {
+  const raw = await request.text();
+  if (raw.length > 400_000) return json({ ok: false, error: 'That week is too large to send.' }, 400, request);
+  const parsed = parseJson(raw);
+  if (!parsed.ok) return json({ ok: false, error: parsed.error }, 400, request);
+  const body = parsed.value as { items?: unknown };
+  if (!Array.isArray(body.items) || body.items.length === 0) return json({ ok: false, error: 'Send at least one running workout.' }, 400, request);
+  if (body.items.length > 8) return json({ ok: false, error: 'Send at most eight workouts at once.' }, 400, request);
+  const items: GarminSendItem[] = [];
+  for (const [index, value] of body.items.entries()) {
+    const item = parseSendItem(value, `item-${index + 1}`);
+    if (!item.ok) return json({ ok: false, error: item.error }, 400, request);
+    items.push(item.item);
+  }
+  try {
+    const result = await sendPlannedWorkouts(store, fetchImpl, secrets, items, loginDelayMs);
+    if (!result.ok) return mfaResponse(store, result, request);
+    return json(result, 200, request);
+  } catch (error) {
+    return garminFailure(error, request);
+  }
+}
+
+async function mfaResponse(store: SyncStore, result: { error: string }, request: Request): Promise<Response> {
+  const previous = await store.getSyncState('garmin');
+  await store.putSyncState('garmin', { lastSyncedAt: previous.lastSyncedAt, lastError: result.error, needsCode: true });
+  return json(result, 401, request);
+}
+
+function garminFailure(error: unknown, request: Request): Response {
+  const message = error instanceof Error ? error.message : 'Garmin send failed.';
+  const status = /HTTP 429|rate limit/i.test(message) ? 429 : /captcha|HTTP 403|blocked/i.test(message) ? 403 : 400;
+  return json({ ok: false, error: message }, status, request);
+}
+
+function parseJson(raw: string): { ok: true; value: unknown } | { ok: false; error: string } {
+  try {
+    return { ok: true, value: JSON.parse(raw) as unknown };
+  } catch {
+    return { ok: false, error: 'The workout body was not JSON.' };
+  }
+}
+
+function parseSendItem(value: unknown, fallbackKey: string): { ok: true; item: GarminSendItem } | { ok: false; error: string } {
+  if (!value || typeof value !== 'object') return { ok: false, error: 'A workout item was not an object.' };
+  const body = value as Record<string, unknown>;
+  if (typeof body.date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(body.date)) {
+    return { ok: false, error: 'Send the session date as YYYY-MM-DD. A moved session uses its current date.' };
+  }
+  if (!isGarminRunningWorkout(body.workout)) {
+    return { ok: false, error: 'Only a running workout in min/km can be sent. Kilometres per hour are not sent to Garmin.' };
+  }
+  let workoutId: number | undefined;
+  if (body.workoutId != null) {
+    if (!positiveInt(body.workoutId)) return { ok: false, error: 'workoutId must be a positive whole number.' };
+    workoutId = body.workoutId;
+  }
+  let scheduleId: number | null | undefined;
+  if (body.scheduleId === null) scheduleId = null;
+  else if (body.scheduleId != null) {
+    if (!positiveInt(body.scheduleId)) return { ok: false, error: 'scheduleId must be a positive whole number or null.' };
+    scheduleId = body.scheduleId;
+  }
+  let scheduledDate: string | undefined;
+  if (body.scheduledDate != null) {
+    if (typeof body.scheduledDate !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(body.scheduledDate)) {
+      return { ok: false, error: 'scheduledDate must be YYYY-MM-DD.' };
+    }
+    scheduledDate = body.scheduledDate;
+  }
+  const key = typeof body.key === 'string' && body.key.length > 0 && body.key.length <= 80 ? body.key : fallbackKey;
+  const item: GarminSendItem = { key, workout: body.workout as GarminWorkout, date: body.date, scheduleId, scheduledDate };
+  if (workoutId != null) item.workoutId = workoutId;
+  return { ok: true, item };
+}
+
+function positiveInt(value: unknown): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value > 0;
 }
 
 async function status(store: SyncStore, secrets: SyncSecrets, request: Request): Promise<Response> {
