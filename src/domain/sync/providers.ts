@@ -10,6 +10,7 @@ import {
   tokenExpiry,
   type FetchLike,
 } from './garminLogin';
+import type { GarminWorkout } from '../garminWorkout';
 import { mapGarminActivity, mapWhoopRecords, type GarminActivity, type GarminSplit, type WhoopCycle, type WhoopRecovery, type WhoopSleep, type WhoopWorkout } from './map';
 import type { SyncStore, TokenRow } from './store';
 
@@ -176,6 +177,78 @@ async function garminAccess(store: SyncStore, fetchImpl: FetchLike, secrets: Pro
   await saveGarminTokens(store, login.tokens);
   await store.putMfa(null);
   return login.tokens.accessToken;
+}
+
+export type GarminSendResult =
+  | { ok: true; workoutId: number; workoutScheduleId: number | null; date: string }
+  | { ok: false; code: 'mfa_required'; method: string; error: string };
+
+export async function sendPlannedWorkout(
+  store: SyncStore,
+  fetchImpl: FetchLike,
+  secrets: ProviderSecrets,
+  workout: GarminWorkout,
+  date: string,
+  delayMs = 0,
+): Promise<GarminSendResult> {
+  let access: string;
+  try {
+    access = await garminAccess(store, fetchImpl, secrets, delayMs);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'Garmin send failed.';
+    if (message.includes('verification code')) {
+      const pending = await store.getMfa();
+      return {
+        ok: false,
+        code: 'mfa_required',
+        method: pending?.method ?? 'email',
+        error: 'Garmin asked for a verification code. Enter it here. It is sent only to your worker.',
+      };
+    }
+    throw error;
+  }
+  const scheduled = await createAndScheduleWorkout(fetchImpl, access, workout, date);
+  return { ok: true, ...scheduled };
+}
+
+async function createAndScheduleWorkout(
+  fetchImpl: FetchLike,
+  accessToken: string,
+  workout: GarminWorkout,
+  date: string,
+): Promise<{ workoutId: number; workoutScheduleId: number | null; date: string }> {
+  const headers = { ...garminApiHeaders(accessToken), 'Content-Type': 'application/json' };
+  const created = await fetchImpl(`${GARMIN_API}/workout-service/workout`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(workout),
+  });
+  if (created.status === 429) throw new Error('Garmin rate limit reached (HTTP 429). Wait and send the workout again.');
+  if (created.status === 403) throw new Error('Garmin blocked the workout request (HTTP 403). A datacentre address is often refused.');
+  const createdBody = await readJsonObject(created);
+  const workoutId = typeof createdBody.workoutId === 'number' ? createdBody.workoutId : Number(createdBody.workoutId);
+  if (!created.ok || !Number.isFinite(workoutId)) throw new Error(`Garmin did not create the workout (HTTP ${created.status}).`);
+  const scheduled = await fetchImpl(`${GARMIN_API}/workout-service/schedule/${workoutId}`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ date }),
+  });
+  if (scheduled.status === 429) throw new Error(`Workout ${workoutId} was created, but Garmin rate limited scheduling (HTTP 429).`);
+  const scheduledBody = await readJsonObject(scheduled);
+  if (!scheduled.ok) throw new Error(`Workout ${workoutId} was created, but Garmin did not schedule it (HTTP ${scheduled.status}).`);
+  const scheduleId = typeof scheduledBody.workoutScheduleId === 'number' ? scheduledBody.workoutScheduleId : null;
+  return { workoutId, workoutScheduleId: scheduleId, date };
+}
+
+async function readJsonObject(response: Response): Promise<Record<string, unknown>> {
+  const text = await response.text();
+  if (!text) return {};
+  try {
+    const parsed = JSON.parse(text) as unknown;
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed as Record<string, unknown> : {};
+  } catch {
+    return {};
+  }
 }
 
 async function saveGarminTokens(store: SyncStore, tokens: { accessToken: string; refreshToken: string; clientId: string }): Promise<void> {

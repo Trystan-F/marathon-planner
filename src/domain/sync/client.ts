@@ -40,6 +40,25 @@ export async function startWhoopConnect(baseUrl: string, accessToken: string): P
   return body.authorizeUrl;
 }
 
+export type GarminSendResponse =
+  | { ok: true; workoutId: number; workoutScheduleId: number | null; date: string }
+  | { ok: false; code?: 'mfa_required'; method?: string; error: string };
+
+export async function sendGarminWorkout(
+  baseUrl: string,
+  accessToken: string,
+  workout: unknown,
+  date: string,
+): Promise<{ status: number; body: GarminSendResponse }> {
+  const response = await fetch(endpoint(baseUrl, '/garmin/workout'), {
+    method: 'POST',
+    headers: headers(accessToken),
+    body: JSON.stringify({ workout, date }),
+  });
+  const body = (await response.json().catch(() => null)) as GarminSendResponse | null;
+  return { status: response.status, body: body ?? { ok: false, error: `Garmin send failed (${response.status}).` } };
+}
+
 export async function submitGarminCode(baseUrl: string, accessToken: string, code: string): Promise<void> {
   const response = await fetch(endpoint(baseUrl, '/garmin/code'), {
     method: 'POST',

@@ -21,6 +21,33 @@ function request(path: string, init: RequestInit = {}): Request {
   return new Request(`https://sync.example${path}`, init);
 }
 
+function runningWorkout() {
+  return {
+    workoutName: 'Easy',
+    description: 'Easy',
+    sportType: { sportTypeId: 1, sportTypeKey: 'running' as const, displayOrder: 1 },
+    estimatedDurationInSecs: 600,
+    workoutSegments: [
+      {
+        segmentOrder: 1 as const,
+        sportType: { sportTypeId: 1, sportTypeKey: 'running' as const, displayOrder: 1 },
+        workoutSteps: [
+          {
+            type: 'ExecutableStepDTO' as const,
+            stepOrder: 1,
+            stepType: { stepTypeId: 1, stepTypeKey: 'warmup', displayOrder: 1 },
+            endCondition: { conditionTypeId: 3, conditionTypeKey: 'distance', displayOrder: 3, displayable: true },
+            endConditionValue: 1000,
+            targetType: { workoutTargetTypeId: 6, workoutTargetTypeKey: 'pace.zone', displayOrder: 6 },
+            targetValueOne: 1000 / 330,
+            targetValueTwo: 1000 / 315,
+          },
+        ],
+      },
+    ],
+  };
+}
+
 function authed(path: string, init: RequestInit = {}): Request {
   const headers = new Headers(init.headers);
   headers.set('Authorization', 'Bearer app-secret');
@@ -257,6 +284,67 @@ describe('sync worker', () => {
     });
     const again = (await denied.json()) as { warnings: string[] };
     expect(again.warnings).toContain('WHOOP /v2/cycle returned HTTP 400. Reconnect will not fix this.');
+  });
+
+  it('creates a running workout on the session date and keeps pace in metres per second', async () => {
+    const store = createMemorySyncStore();
+    await store.putToken({ provider: 'garmin', accessToken: jwt(Math.floor(Date.now() / 1000) + 7200), refreshToken: 'g', expiresAt: Math.floor(Date.now() / 1000) + 7200, athleteId: null, clientId: 'gcm' });
+    const posted: { url: string; body: string }[] = [];
+    const workout = runningWorkout();
+    const fetchImpl: typeof fetch = async (input, init) => {
+      const url = String(input);
+      posted.push({ url, body: String(init?.body ?? '') });
+      if (url.endsWith('/workout-service/workout')) return Response.json({ workoutId: 42 });
+      if (url.includes('/workout-service/schedule/42')) return Response.json({ workoutScheduleId: 7 });
+      return new Response('missing', { status: 404 });
+    };
+    const response = await handleSyncRequest(authed('/garmin/workout', { method: 'POST', body: JSON.stringify({ workout, date: '2026-12-16' }) }), store, secrets, fetchImpl);
+    const body = (await response.json()) as { ok: boolean; workoutId: number; workoutScheduleId: number; date: string };
+    expect(response.status).toBe(200);
+    expect(body).toMatchObject({ ok: true, workoutId: 42, workoutScheduleId: 7, date: '2026-12-16' });
+    expect(posted[0]?.url).toContain('/workout-service/workout');
+    expect(posted[0]?.body).not.toMatch(/km\/h/);
+    expect(posted[0]?.body).toContain(String(1000 / 330));
+    expect(posted[1]?.body).toBe(JSON.stringify({ date: '2026-12-16' }));
+  });
+
+  it('asks for a Garmin code before creating a workout, and reports rate limit and captcha', async () => {
+    const store = createMemorySyncStore();
+    const urls: string[] = [];
+    const mfaFetch: typeof fetch = async (input) => {
+      const url = String(input);
+      urls.push(url);
+      if (url.startsWith(`${GARMIN_SSO}/mobile/sso`)) return new Response('ok', { status: 200 });
+      if (url.includes('/mobile/api/login')) return Response.json({ responseStatus: { type: 'MFA_REQUIRED' }, customerMfaInfo: { mfaLastMethodUsed: 'email' } });
+      return new Response('missing', { status: 404 });
+    };
+    const mfa = await handleSyncRequest(authed('/garmin/workout', { method: 'POST', body: JSON.stringify({ workout: runningWorkout(), date: '2026-12-16' }) }), store, secrets, mfaFetch);
+    const mfaBody = (await mfa.json()) as { ok: boolean; code: string; method: string; error: string };
+    expect(mfa.status).toBe(401);
+    expect(mfaBody).toMatchObject({ ok: false, code: 'mfa_required', method: 'email' });
+    expect(mfaBody.error).toMatch(/verification code/);
+    expect(urls.some((url) => url.includes('/workout-service/'))).toBe(false);
+    expect((await store.getSyncState('garmin')).needsCode).toBe(true);
+
+    await store.putToken({ provider: 'garmin', accessToken: jwt(Math.floor(Date.now() / 1000) + 7200), refreshToken: 'g', expiresAt: Math.floor(Date.now() / 1000) + 7200, athleteId: null, clientId: 'gcm' });
+    const limited = await handleSyncRequest(authed('/garmin/workout', { method: 'POST', body: JSON.stringify({ workout: runningWorkout(), date: '2026-12-16' }) }), store, secrets, async () => new Response('slow', { status: 429 }));
+    expect(limited.status).toBe(429);
+    expect(((await limited.json()) as { error: string }).error).toMatch(/HTTP 429/);
+
+    await store.deleteToken('garmin');
+    const captcha = await handleSyncRequest(authed('/garmin/workout', { method: 'POST', body: JSON.stringify({ workout: runningWorkout(), date: '2026-12-16' }) }), store, secrets, async (input) => {
+      const url = String(input);
+      if (url.startsWith(`${GARMIN_SSO}/mobile/sso`)) return new Response('ok', { status: 200 });
+      if (url.includes('/mobile/api/login')) return Response.json({ responseStatus: { type: 'CAPTCHA_REQUIRED' } });
+      return new Response('missing', { status: 404 });
+    });
+    expect(captcha.status).toBe(403);
+    expect(((await captcha.json()) as { error: string }).error).toMatch(/captcha/);
+
+    const kmh = { ...runningWorkout(), description: '10.3 km/h' };
+    const rejected = await handleSyncRequest(authed('/garmin/workout', { method: 'POST', body: JSON.stringify({ workout: kmh, date: '2026-12-16' }) }), store, secrets, async () => new Response('no', { status: 500 }));
+    expect(rejected.status).toBe(400);
+    expect(((await rejected.json()) as { error: string }).error).toMatch(/min\/km/);
   });
 
   it('rejects a bad WHOOP webhook signature', async () => {
