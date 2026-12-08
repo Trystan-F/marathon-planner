@@ -21,6 +21,7 @@ import {
   type ChartPoint,
   type RangeId,
 } from '../domain/imports/stats';
+import { RUN_LABEL } from '../domain/labels';
 import { usePlanner } from '../stores/planner';
 
 const planner = usePlanner();
@@ -164,14 +165,18 @@ async function onFiles(event: Event): Promise<void> {
 
     <section v-if="planner.activityMatches.length" class="card stack">
       <h2>Match a run to the plan</h2>
-      <p class="fine">Planned distance stays as it is. Confirming writes the imported distance and time onto that day.</p>
+      <p class="fine">Same-day runs are offered first. A run on another day can be attached to a nearby missed or planned session. Nothing is attached until you confirm. The session stays on its date, and the missed distance is not added to another day.</p>
       <article v-for="match in planner.activityMatches" :key="match.activity.id + match.session.id" class="match">
         <p>
           <strong>{{ formatUkDate(match.activity.date) }}</strong>
           {{ match.activity.name }} · {{ formatKm(match.activity.distanceMetres ?? 0) }} km
           <template v-if="match.activity.avgPaceSecPerKm"> · <PaceText :seconds="match.activity.avgPaceSecPerKm" /></template>
         </p>
-        <p class="fine">Plan: {{ match.session.type }}<template v-if="match.plannedMetres"> · {{ formatKm(match.plannedMetres) }} km planned</template></p>
+        <p v-if="match.dayGap === 0" class="fine">Plan: {{ RUN_LABEL[match.session.type] }} on the same day<template v-if="match.plannedMetres"> · {{ formatKm(match.plannedMetres) }} km planned</template></p>
+        <p v-else class="fine">
+          Plan: {{ RUN_LABEL[match.session.type] }} on {{ formatUkDate(match.session.date) }}, {{ Math.abs(match.dayGap) }} day{{ Math.abs(match.dayGap) === 1 ? '' : 's' }} {{ match.dayGap > 0 ? 'before' : 'after' }} this run<template v-if="match.plannedMetres"> · {{ formatKm(match.plannedMetres) }} km planned</template>.
+          Confirming attaches this run to that session. It does not move the session.
+        </p>
         <div class="cluster">
           <button type="button" class="btn btn-primary" @click="planner.confirmActivityMatch(match.activity.id, match.session.id)">Use this run</button>
           <button type="button" class="btn btn-secondary" @click="planner.dismissActivityMatch(match.activity.id, match.session.id)">Not this session</button>

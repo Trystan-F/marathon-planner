@@ -347,6 +347,103 @@ describe('sync worker', () => {
     expect(((await rejected.json()) as { error: string }).error).toMatch(/min\/km/);
   });
 
+  it('updates a stored workout in place, and moves the calendar date without a second workout', async () => {
+    const store = createMemorySyncStore();
+    await store.putToken({ provider: 'garmin', accessToken: jwt(Math.floor(Date.now() / 1000) + 7200), refreshToken: 'g', expiresAt: Math.floor(Date.now() / 1000) + 7200, athleteId: null, clientId: 'gcm' });
+    const calls: string[] = [];
+    let putStatus = 200;
+    const fetchImpl: typeof fetch = async (input, init) => {
+      const url = String(input);
+      const method = init?.method ?? 'GET';
+      calls.push(`${method} ${url}`);
+      if (method === 'PUT' && url.endsWith('/workout/42')) {
+        expect(String(init?.body)).not.toMatch(/km\/h/);
+        if (putStatus !== 200) return new Response('no', { status: putStatus });
+        return Response.json({ workoutId: 42 });
+      }
+      if (method === 'DELETE') return new Response(null, { status: 200 });
+      if (method === 'POST' && url.endsWith('/schedule/42')) return Response.json({ workoutScheduleId: 11 });
+      if (method === 'POST' && url.endsWith('/workout-service/workout')) return Response.json({ workoutId: 99 });
+      if (method === 'POST' && url.endsWith('/schedule/99')) return Response.json({ workoutScheduleId: 12 });
+      return new Response('missing', { status: 404 });
+    };
+    const same = await handleSyncRequest(authed('/garmin/workout', {
+      method: 'POST',
+      body: JSON.stringify({ workout: runningWorkout(), date: '2026-12-16', workoutId: 42, scheduleId: 7, scheduledDate: '2026-12-16' }),
+    }), store, secrets, fetchImpl);
+    expect(same.status).toBe(200);
+    expect(await same.json()).toMatchObject({ ok: true, workoutId: 42, workoutScheduleId: 7, updated: true, replaced: false, date: '2026-12-16' });
+    expect(calls.filter((call) => call.startsWith('POST'))).toEqual([]);
+
+    calls.length = 0;
+    const moved = await handleSyncRequest(authed('/garmin/workout', {
+      method: 'POST',
+      body: JSON.stringify({ workout: runningWorkout(), date: '2026-12-18', workoutId: 42, scheduleId: 7, scheduledDate: '2026-12-16' }),
+    }), store, secrets, fetchImpl);
+    expect(moved.status).toBe(200);
+    expect(await moved.json()).toMatchObject({ ok: true, workoutId: 42, workoutScheduleId: 11, updated: true, date: '2026-12-18' });
+    expect(calls.some((call) => call.startsWith('PUT'))).toBe(true);
+    expect(calls.some((call) => call.startsWith('DELETE') && call.endsWith('/schedule/7'))).toBe(true);
+    expect(calls.some((call) => call.startsWith('POST') && call.endsWith('/schedule/42'))).toBe(true);
+    expect(calls.some((call) => call === 'POST https://connectapi.garmin.com/workout-service/workout')).toBe(false);
+
+    calls.length = 0;
+    putStatus = 400;
+    const refused = await handleSyncRequest(authed('/garmin/workout', {
+      method: 'POST',
+      body: JSON.stringify({ workout: runningWorkout(), date: '2026-12-18', workoutId: 42, scheduleId: 7, scheduledDate: '2026-12-16' }),
+    }), store, secrets, fetchImpl);
+    expect(refused.status).toBe(400);
+    expect(((await refused.json()) as { error: string }).error).toMatch(/No second workout was created/);
+    expect(calls.some((call) => call.startsWith('POST'))).toBe(false);
+
+    calls.length = 0;
+    putStatus = 404;
+    const gone = await handleSyncRequest(authed('/garmin/workout', {
+      method: 'POST',
+      body: JSON.stringify({ workout: runningWorkout(), date: '2026-12-18', workoutId: 42, scheduleId: 7, scheduledDate: '2026-12-16' }),
+    }), store, secrets, fetchImpl);
+    expect(gone.status).toBe(200);
+    expect(await gone.json()).toMatchObject({ ok: true, workoutId: 99, workoutScheduleId: 12, updated: false, replaced: true });
+    expect(calls.filter((call) => call.startsWith('POST') && call.endsWith('/workout-service/workout'))).toHaveLength(1);
+  });
+
+  it('sends a week in one request and stops after a rate limit', async () => {
+    const store = createMemorySyncStore();
+    await store.putToken({ provider: 'garmin', accessToken: jwt(Math.floor(Date.now() / 1000) + 7200), refreshToken: 'g', expiresAt: Math.floor(Date.now() / 1000) + 7200, athleteId: null, clientId: 'gcm' });
+    let creates = 0;
+    const fetchImpl: typeof fetch = async (input, init) => {
+      const url = String(input);
+      const method = init?.method ?? 'GET';
+      if (method === 'POST' && url.endsWith('/workout-service/workout')) {
+        creates += 1;
+        if (creates > 1) return new Response('slow', { status: 429 });
+        return Response.json({ workoutId: 3 });
+      }
+      if (method === 'POST' && url.includes('/schedule/')) return Response.json({ workoutScheduleId: 4 });
+      if (method === 'PUT') return new Response('bad', { status: 500 });
+      return new Response('missing', { status: 404 });
+    };
+    const body = {
+      items: [
+        { key: 'easy', workout: runningWorkout(), date: '2026-12-16' },
+        { key: 'long', workout: runningWorkout(), date: '2026-12-19', workoutId: 8, scheduleId: 9, scheduledDate: '2026-12-19' },
+        { key: 'race', workout: runningWorkout(), date: '2026-12-20' },
+        { key: 'extra', workout: runningWorkout(), date: '2026-12-21' },
+      ],
+    };
+    const response = await handleSyncRequest(authed('/garmin/workouts', { method: 'POST', body: JSON.stringify(body) }), store, secrets, fetchImpl);
+    expect(response.status).toBe(200);
+    const payload = (await response.json()) as { ok: boolean; results: { key: string; ok: boolean; error?: string; workoutId?: number }[] };
+    expect(payload.results.map((item) => item.key)).toEqual(['easy', 'long', 'race', 'extra']);
+    expect(payload.results[0]).toMatchObject({ ok: true, workoutId: 3 });
+    expect(payload.results[1]?.ok).toBe(false);
+    expect(payload.results[1]?.error).toMatch(/No second workout/);
+    expect(payload.results[2]?.error).toMatch(/HTTP 429/);
+    expect(payload.results[3]?.error).toMatch(/HTTP 429/);
+    expect(creates).toBe(2);
+  });
+
   it('rejects a bad WHOOP webhook signature', async () => {
     const raw = JSON.stringify({ id: 'sleep-1', type: 'sleep.updated' });
     const timestamp = '1700000000000';

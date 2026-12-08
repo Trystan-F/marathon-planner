@@ -86,6 +86,9 @@ export function validateAppData(value: unknown): Validation {
     if (session.plannedMetres !== undefined && !nonNegative(session.plannedMetres)) {
       return fail(`Session ${session.id} has a bad planned distance.`);
     }
+    if (session.garmin !== undefined && !validGarminLink(session.garmin)) {
+      return fail(`Session ${session.id} has a bad Garmin workout link.`);
+    }
   }
   for (const log of logs) {
     if (!isRecord(log)) return fail('A log is not an object.');
@@ -133,6 +136,17 @@ function finiteNumber(value: unknown): boolean {
 
 function nonNegative(value: unknown): boolean {
   return finiteNumber(value) && Number(value) >= 0;
+}
+
+function validGarminLink(value: unknown): boolean {
+  if (!isRecord(value)) return false;
+  if (!positiveInt(value.workoutId)) return false;
+  if (value.scheduleId !== null && !positiveInt(value.scheduleId)) return false;
+  return isValidDate(String(value.scheduledDate));
+}
+
+function positiveInt(value: unknown): boolean {
+  return typeof value === 'number' && Number.isInteger(value) && value > 0;
 }
 
 export function serializeAppData(data: AppData): string {

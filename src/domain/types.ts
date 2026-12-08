@@ -59,6 +59,14 @@ export type WorkoutBlock = WorkoutStep | RepeatGroup;
 
 export type SkipReason = 'frequency' | 'user' | 'blocked' | 'safety';
 
+/** Garmin Connect ids for a workout this phone already sent. Absent until the first successful send. */
+export type GarminWorkoutLink = {
+  workoutId: number;
+  scheduleId: number | null;
+  /** Date currently on the Garmin calendar, which can lag the session date until an update succeeds. */
+  scheduledDate: LocalDate;
+};
+
 export type PlannedSession = {
   id: string;
   date: LocalDate;
@@ -75,6 +83,7 @@ export type PlannedSession = {
   notes?: string;
   planVersion: number;
   skipReason?: SkipReason;
+  garmin?: GarminWorkoutLink;
 };
 
 export type Symptom =
