@@ -1,7 +1,7 @@
 import { addDays, weekStartMonday } from '../dates';
 import { formatKm, formatKmh, formatPace, formatUkShort } from '../format';
 import type { LocalDate, PlannedSession, RunLog } from '../types';
-import type { StoredActivity } from './activity';
+import type { ActivitySplit, StoredActivity } from './activity';
 import { isRunning } from './match';
 
 export type RangeId = '4w' | '12w' | 'all';
@@ -14,6 +14,15 @@ export type RunSample = {
   averageHr?: number;
   paceSecPerKm: number;
   effort: 'easy' | 'tempo' | 'long';
+  /** Garmin or FIT laps, in lap order. Logged runs have none and only count as a whole run. */
+  splits?: ActivitySplit[];
+};
+
+type PaceHit = {
+  date: LocalDate;
+  paceSecPerKm: number;
+  /** Full run distance when the pace is a stretch inside a longer run. */
+  withinMetres: number | null;
 };
 
 export type StatTile = { label: string; value: string; hint: string; speed?: string };
@@ -64,9 +73,9 @@ export function collectRuns(
   return samples.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
 }
 
-function tileSpeed(sample: RunSample | null): { speed: string } | Record<string, never> {
-  if (!sample) return {};
-  const speed = formatKmh(sample.paceSecPerKm);
+function tileSpeed(paceSecPerKm: number | null): { speed: string } | Record<string, never> {
+  if (paceSecPerKm == null) return {};
+  const speed = formatKmh(paceSecPerKm);
   return speed ? { speed } : {};
 }
 
@@ -74,15 +83,15 @@ export function summaryTiles(samples: readonly RunSample[], today: LocalDate): S
   const metres = samples.reduce((sum, sample) => sum + sample.metres, 0);
   const seconds = samples.reduce((sum, sample) => sum + sample.seconds, 0);
   const longest = samples.reduce<RunSample | null>((best, sample) => (best == null || sample.metres > best.metres ? sample : best), null);
-  const five = fastestNear(samples, 5000, 400);
-  const ten = fastestNear(samples, 10000, 500);
+  const five = fastestPace(samples, 5000, 400, 500);
+  const ten = fastestPace(samples, 10000, 500, 1000);
   const streak = weekStreak(samples, today);
   return [
     { label: 'Distance', value: `${formatKm(metres)} km`, hint: `${samples.length} runs` },
     { label: 'Time', value: hours(seconds), hint: 'moving and elapsed as imported' },
     { label: 'Longest', value: longest ? `${formatKm(longest.metres)} km` : '—', hint: longest ? formatUkShort(longest.date) : 'No run in range' },
-    { label: 'Fastest 5K', value: five ? `${formatPace(five.paceSecPerKm)}/km` : '—', ...tileSpeed(five), hint: five ? formatUkShort(five.date) : 'No run near 5 km' },
-    { label: 'Fastest 10K', value: ten ? `${formatPace(ten.paceSecPerKm)}/km` : '—', ...tileSpeed(ten), hint: ten ? formatUkShort(ten.date) : 'No run near 10 km' },
+    { label: 'Fastest 5K', value: five ? `${formatPace(five.paceSecPerKm)}/km` : '—', ...tileSpeed(five?.paceSecPerKm ?? null), hint: five ? stretchHint(five) : 'No run of 5 km or more' },
+    { label: 'Fastest 10K', value: ten ? `${formatPace(ten.paceSecPerKm)}/km` : '—', ...tileSpeed(ten?.paceSecPerKm ?? null), hint: ten ? stretchHint(ten) : 'No run of 10 km or more' },
     { label: 'Streak', value: `${streak.current} wks`, hint: `Best ${streak.best}` },
   ];
 }
@@ -196,6 +205,7 @@ function toSample(activity: StoredActivity, easyFast: number): RunSample {
   const metres = activity.distanceMetres ?? 0;
   const seconds = activity.durationSeconds ?? 0;
   const pace = activity.avgPaceSecPerKm ?? (metres > 0 ? Math.round(seconds / (metres / 1000)) : 0);
+  const splits = activity.splits?.filter((split) => split.index != null);
   return {
     id: activity.id,
     date: activity.date,
@@ -204,6 +214,7 @@ function toSample(activity: StoredActivity, easyFast: number): RunSample {
     ...(activity.averageHr != null ? { averageHr: activity.averageHr } : {}),
     paceSecPerKm: pace,
     effort: classify(metres, pace, `${activity.sport} ${activity.name}`, easyFast),
+    ...(splits && splits.length > 0 ? { splits: [...splits].sort((a, b) => a.index - b.index) } : {}),
   };
 }
 
@@ -214,10 +225,83 @@ function classify(metres: number, pace: number, name: string, easyFast: number):
   return 'easy';
 }
 
-function fastestNear(samples: readonly RunSample[], target: number, tolerance: number): RunSample | null {
-  return samples
-    .filter((sample) => Math.abs(sample.metres - target) <= tolerance)
-    .sort((a, b) => a.paceSecPerKm - b.paceSecPerKm)[0] ?? null;
+/**
+ * Fastest pace at or above `target` metres.
+ * A whole run within `wholeTolerance` counts. A run with laps can also count
+ * its shortest contiguous stretch that reaches the target, when that stretch
+ * is at most `overshoot` metres longer than the target. Shorter than the
+ * target is never scaled up.
+ */
+function fastestPace(samples: readonly RunSample[], target: number, wholeTolerance: number, overshoot: number): PaceHit | null {
+  let best: PaceHit | null = null;
+  const keep = (hit: PaceHit): void => {
+    if (best == null || hit.paceSecPerKm < best.paceSecPerKm) best = hit;
+  };
+  for (const sample of samples) {
+    if (sample.paceSecPerKm > 0 && Math.abs(sample.metres - target) <= wholeTolerance) {
+      keep({ date: sample.date, paceSecPerKm: sample.paceSecPerKm, withinMetres: null });
+    }
+    const window = fastestWindow(sample.splits, target, overshoot);
+    if (!window) continue;
+    const partial = window.metres < sample.metres - 1;
+    keep({
+      date: sample.date,
+      paceSecPerKm: window.paceSecPerKm,
+      withinMetres: partial ? sample.metres : null,
+    });
+  }
+  return best;
+}
+
+function fastestWindow(
+  splits: readonly ActivitySplit[] | undefined,
+  target: number,
+  overshoot: number,
+): { metres: number; paceSecPerKm: number } | null {
+  if (!splits || splits.length === 0) return null;
+  let best: { metres: number; paceSecPerKm: number } | null = null;
+  let segment: ActivitySplit[] = [];
+  const consider = (): void => {
+    const found = shortestWindows(segment, target, overshoot);
+    if (found && (best == null || found.paceSecPerKm < best.paceSecPerKm)) best = found;
+    segment = [];
+  };
+  for (const split of splits) {
+    if (split.distanceMetres > 0 && split.elapsedSeconds > 0) segment.push(split);
+    else consider();
+  }
+  consider();
+  return best;
+}
+
+function shortestWindows(
+  laps: readonly ActivitySplit[],
+  target: number,
+  overshoot: number,
+): { metres: number; paceSecPerKm: number } | null {
+  let best: { metres: number; paceSecPerKm: number } | null = null;
+  for (let start = 0; start < laps.length; start += 1) {
+    let metres = 0;
+    let seconds = 0;
+    for (let end = start; end < laps.length; end += 1) {
+      const lap = laps[end];
+      if (!lap || lap.distanceMetres <= 0 || lap.elapsedSeconds <= 0) break;
+      metres += lap.distanceMetres;
+      seconds += lap.elapsedSeconds;
+      if (metres < target) continue;
+      if (metres <= target + overshoot && seconds > 0) {
+        const paceSecPerKm = Math.round(seconds / (metres / 1000));
+        if (paceSecPerKm > 0 && (best == null || paceSecPerKm < best.paceSecPerKm)) best = { metres, paceSecPerKm };
+      }
+      break;
+    }
+  }
+  return best;
+}
+
+function stretchHint(hit: PaceHit): string {
+  const date = formatUkShort(hit.date);
+  return hit.withinMetres != null ? `${date} · within ${formatKm(hit.withinMetres)} km` : date;
 }
 
 function weekStreak(samples: readonly RunSample[], today: LocalDate): { current: number; best: number } {
