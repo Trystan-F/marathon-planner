@@ -75,6 +75,10 @@ export type PlannedSession = {
   notes?: string;
   planVersion: number;
   skipReason?: SkipReason;
+  /** True when the athlete added this run. Only those runs can be deleted. */
+  userAdded?: boolean;
+  /** Set after a successful send. A later distance edit asks for another send and does not push. */
+  garminSend?: { sent: boolean; needsResend: boolean };
 };
 
 export type Symptom =
@@ -249,6 +253,8 @@ export type PlanChange = {
   proposalId?: string;
   sessionSnapshots: PlannedSession[];
   raceSnapshot?: Race;
+  /** Sessions created by this change. Undo removes them when they are still unlogged. */
+  addedSessionIds?: string[];
   undone: boolean;
 };
 

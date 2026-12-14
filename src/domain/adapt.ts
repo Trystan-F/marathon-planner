@@ -743,14 +743,24 @@ export function undoChange(
   logs: readonly RunLog[],
 ): PlannedSession[] {
   const snaps = new Map(changeRecord.sessionSnapshots.map((session) => [session.id, session]));
-  return sessions.map((current) => {
+  const present = new Set(sessions.map((session) => session.id));
+  const restored = changeRecord.sessionSnapshots.filter((snap) => !present.has(snap.id) && canRewind(snap, today, logs));
+  const next = sessions.map((current) => {
     const snap = snaps.get(current.id);
     if (!snap) return current;
-    if (current.date < today) return current;
-    const logged = logs.some((log) => log.sessionId === current.id && (current.status === 'completed' || current.status === 'partial'));
-    if (logged) return current;
+    if (!canRewind(current, today, logs)) return current;
     return cloneSession(snap);
   });
+  const added = new Set(changeRecord.addedSessionIds ?? []);
+  return [...next, ...restored.map((snap) => cloneSession(snap))].filter((session) => {
+    if (!added.has(session.id)) return true;
+    return !canRewind(session, today, logs);
+  });
+}
+
+function canRewind(session: PlannedSession, today: LocalDate, logs: readonly RunLog[]): boolean {
+  if (session.date < today) return false;
+  return !logs.some((log) => log.sessionId === session.id && (session.status === 'completed' || session.status === 'partial'));
 }
 
 export function sessionShapeKey(session: PlannedSession): string {

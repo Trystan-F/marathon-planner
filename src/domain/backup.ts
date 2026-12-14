@@ -86,6 +86,20 @@ export function validateAppData(value: unknown): Validation {
     if (session.plannedMetres !== undefined && !nonNegative(session.plannedMetres)) {
       return fail(`Session ${session.id} has a bad planned distance.`);
     }
+    if (session.userAdded !== undefined && typeof session.userAdded !== 'boolean') {
+      return fail(`Session ${session.id} has a bad userAdded flag.`);
+    }
+    if (session.garminSend !== undefined && !validGarminSend(session.garminSend)) {
+      return fail(`Session ${session.id} has a bad Garmin send mark.`);
+    }
+  }
+  if (Array.isArray(value.changes)) {
+    for (const change of value.changes) {
+      if (!isRecord(change)) return fail('A plan change is not an object.');
+      if (change.addedSessionIds !== undefined && !stringList(change.addedSessionIds)) {
+        return fail('A plan change has a bad added-session list.');
+      }
+    }
   }
   for (const log of logs) {
     if (!isRecord(log)) return fail('A log is not an object.');
@@ -133,6 +147,14 @@ function finiteNumber(value: unknown): boolean {
 
 function nonNegative(value: unknown): boolean {
   return finiteNumber(value) && Number(value) >= 0;
+}
+
+function validGarminSend(value: unknown): boolean {
+  return isRecord(value) && typeof value.sent === 'boolean' && typeof value.needsResend === 'boolean';
+}
+
+function stringList(value: unknown): boolean {
+  return Array.isArray(value) && value.every((item) => typeof item === 'string');
 }
 
 export function serializeAppData(data: AppData): string {
