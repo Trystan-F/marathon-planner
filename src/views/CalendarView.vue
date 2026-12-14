@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import { computed, reactive, ref } from 'vue';
 import { RouterLink } from 'vue-router';
+import GarminSendStatus from '../components/GarminSendStatus.vue';
 import PaceText from '../components/PaceText.vue';
+import { useGarminSend } from '../composables/useGarminSend';
 import { addDays, isValidDate, weekdayIndex } from '../domain/dates';
 import { formatKm, formatUkDate, formatUkShort, weekdayShort } from '../domain/format';
 import { primaryPace } from '../domain/workout';
@@ -13,6 +15,7 @@ import { usePlanner } from '../stores/planner';
 import type { LocalDate, PlannedSession } from '../domain/types';
 
 const planner = usePlanner();
+const { status: garminStatus, message: garminMessage, lines: garminLines, mfaCode, mfaMethod, sendWeek, afterMove, submitCode } = useGarminSend();
 const mode = ref<'week' | 'block'>('week');
 const sheet = ref<'closed' | 'block' | 'cross'>('closed');
 const cursor = ref(activeWeekStart(planner.today, planner.data.weeks));
@@ -78,13 +81,21 @@ function onDrop(date: LocalDate): void {
     overrides: planner.data.overrides,
   });
   if (warnings.length > 0) pending.value = { session, date, warnings };
-  else planner.moveSession(sessionId, date);
+  else void relocate(sessionId, date);
 }
 
 function confirmMove(): void {
   if (!pending.value) return;
-  planner.moveSession(pending.value.session.id, pending.value.date);
+  const sessionId = pending.value.session.id;
+  const date = pending.value.date;
   pending.value = null;
+  void relocate(sessionId, date);
+}
+
+async function relocate(sessionId: string, date: LocalDate): Promise<void> {
+  const previous = planner.data.sessions.find((item) => item.id === sessionId)?.date ?? date;
+  planner.moveSession(sessionId, date);
+  await afterMove(sessionId, previous);
 }
 
 function addBlock(): void {
@@ -180,6 +191,9 @@ const maxPlanned = computed(() => Math.max(1, ...blockWeeks.value.map((item) => 
           <span :style="{ width: `${Math.min(100, (summary.actualRunningMetres / Math.max(summary.plannedMetres, 1)) * 100)}%` }" />
         </div>
         <p class="fine">{{ formatKm(summary.actualRunningMetres) }} / {{ formatKm(summary.plannedMetres) }} km · {{ summary.completedRunCount }}/{{ summary.targetRuns }} runs</p>
+        <button type="button" class="btn btn-secondary" :disabled="garminStatus === 'sending'" @click="sendWeek(cursor)">Send this week to Garmin</button>
+        <p class="fine">Sends this week's planned runs. Rest days, skipped sessions and cross-training stay off the watch. A run already sent is updated, including after you move it.</p>
+        <GarminSendStatus v-model="mfaCode" :status="garminStatus" :message="garminMessage" :lines="garminLines" :mfa-method="mfaMethod" @submit="submitCode" />
       </section>
       <div class="week-sheet" :class="{ 'drop-target': dragging }">
         <section

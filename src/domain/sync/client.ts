@@ -41,21 +41,59 @@ export async function startWhoopConnect(baseUrl: string, accessToken: string): P
 }
 
 export type GarminSendResponse =
-  | { ok: true; workoutId: number; workoutScheduleId: number | null; date: string }
+  | { ok: true; workoutId: number; workoutScheduleId: number | null; date: string; updated?: boolean; replaced?: boolean }
   | { ok: false; code?: 'mfa_required'; method?: string; error: string };
+
+export type GarminSendPayload = {
+  key: string;
+  workout: unknown;
+  date: string;
+  workoutId?: number;
+  scheduleId?: number | null;
+  scheduledDate?: string;
+};
+
+export type GarminBatchResponse =
+  | { ok: false; code?: 'mfa_required'; method?: string; error: string }
+  | {
+      ok: true;
+      results: (
+        | { ok: true; key: string; workoutId: number; workoutScheduleId: number | null; date: string; updated?: boolean; replaced?: boolean }
+        | { ok: false; key: string; error: string }
+      )[];
+    };
 
 export async function sendGarminWorkout(
   baseUrl: string,
   accessToken: string,
   workout: unknown,
   date: string,
+  existing?: { workoutId: number; scheduleId: number | null; scheduledDate: string },
 ): Promise<{ status: number; body: GarminSendResponse }> {
   const response = await fetch(endpoint(baseUrl, '/garmin/workout'), {
     method: 'POST',
     headers: headers(accessToken),
-    body: JSON.stringify({ workout, date }),
+    body: JSON.stringify({
+      workout,
+      date,
+      ...(existing ? { workoutId: existing.workoutId, scheduleId: existing.scheduleId, scheduledDate: existing.scheduledDate } : {}),
+    }),
   });
   const body = (await response.json().catch(() => null)) as GarminSendResponse | null;
+  return { status: response.status, body: body ?? { ok: false, error: `Garmin send failed (${response.status}).` } };
+}
+
+export async function sendGarminWorkouts(
+  baseUrl: string,
+  accessToken: string,
+  items: readonly GarminSendPayload[],
+): Promise<{ status: number; body: GarminBatchResponse }> {
+  const response = await fetch(endpoint(baseUrl, '/garmin/workouts'), {
+    method: 'POST',
+    headers: headers(accessToken),
+    body: JSON.stringify({ items }),
+  });
+  const body = (await response.json().catch(() => null)) as GarminBatchResponse | null;
   return { status: response.status, body: body ?? { ok: false, error: `Garmin send failed (${response.status}).` } };
 }
 

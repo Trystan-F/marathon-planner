@@ -3,6 +3,7 @@ import { computed } from 'vue';
 import { RouterLink, useRoute } from 'vue-router';
 import PaceText from '../components/PaceText.vue';
 import { formatDuration, formatKm, formatUkDate } from '../domain/format';
+import { compareSplits, verdictLabel } from '../domain/splitCompare';
 import { usePlanner } from '../stores/planner';
 
 const route = useRoute();
@@ -10,6 +11,7 @@ const planner = usePlanner();
 const activity = computed(() => planner.data.activities.find((item) => item.id === route.params.id));
 const link = computed(() => planner.data.activityApplications.find((item) => item.activityId === activity.value?.id && !item.undone));
 const session = computed(() => planner.data.sessions.find((item) => item.id === link.value?.sessionId));
+const comparison = computed(() => (session.value ? compareSplits(session.value.steps, activity.value?.splits ?? []) : null));
 
 const facts = computed(() => {
   const current = activity.value;
@@ -46,7 +48,25 @@ const facts = computed(() => {
         <strong><PaceText v-if="fact.paceSeconds != null" :seconds="fact.paceSeconds" /><template v-else>{{ fact.value }}</template></strong>
       </div>
     </section>
-    <section v-if="activity.splits?.length" class="card stack">
+    <section v-if="comparison && session" class="card stack">
+      <h2>Planned steps</h2>
+      <p class="fine">{{ comparison.note }}</p>
+      <article v-for="(row, index) in comparison.rows" :key="`${row.label}-${index}`">
+        <p><strong>{{ row.label }}</strong><template v-if="row.plannedMetres != null"> · {{ formatKm(row.plannedMetres) }} km</template></p>
+        <p class="fine">
+          Target
+          <PaceText v-if="row.pace" :fast="row.pace.fastSecPerKm" :slow="row.pace.slowSecPerKm" />
+          <template v-else>open</template>
+        </p>
+        <p v-if="row.split" class="fine">
+          Lap {{ row.split.index }} · {{ formatKm(row.split.distanceMetres, 2) }} km in {{ formatDuration(row.split.elapsedSeconds) }}
+          <template v-if="row.split.paceSecPerKm"> · <PaceText :seconds="row.split.paceSecPerKm" /></template>
+          <template v-if="row.split.averageHr"> · HR {{ row.split.averageHr }}</template>
+        </p>
+        <p class="fine">{{ row.split ? verdictLabel(row.verdict) : 'No lap recorded.' }}</p>
+      </article>
+    </section>
+    <section v-if="activity.splits?.length && !session" class="card stack">
       <h2>Splits</h2>
       <p v-for="split in activity.splits" :key="split.index" class="fine">
         {{ split.index }}. {{ formatKm(split.distanceMetres, 2) }} km in {{ formatDuration(split.elapsedSeconds) }}

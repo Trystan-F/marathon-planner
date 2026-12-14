@@ -89,4 +89,6 @@ export type MatchSuggestion = {
   session: PlannedSession;
   /** Planned distance is not part of the change. */
   plannedMetres: number | null;
+  /** Activity date minus session date, in calendar days. Zero means the same day. */
+  dayGap: number;
 };

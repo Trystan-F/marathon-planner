@@ -116,7 +116,71 @@ describe('activity import', () => {
     expect(applied?.sessions.find((session) => session.id === match?.session.id)?.plannedMetres).toBe(planned);
     expect(applied?.sessions.find((session) => session.id === match?.session.id)?.status).toBe('completed');
     expect(applied?.logs.find((log) => log.id === 'log-import')?.actualMetres).toBe(5020);
+    expect(matches[0]?.dayGap).toBe(0);
     expect(suggestMatches(data.activities, applied!.sessions, [applied!.application], []).length).toBe(0);
+  });
+
+  it('offers a nearby missed session without moving it or adding distance to the run day', () => {
+    const data = createInitialData();
+    const wednesday = data.sessions.find((session) => session.id === '2026-12-07-wed');
+    expect(wednesday?.date).toBe('2026-12-09');
+    if (!wednesday) return;
+    wednesday.status = 'skipped';
+    wednesday.skipReason = 'user';
+    data.activities.push({
+      id: 'act-thu',
+      dedupeKey: 'garmin:thu',
+      source: 'garmin',
+      kind: 'run',
+      date: '2026-12-10',
+      name: 'Thursday',
+      sport: 'Running',
+      distanceMetres: 8000,
+      durationSeconds: 2700,
+    });
+    const matches = suggestMatches(data.activities, data.sessions, [], []);
+    expect(matches).toHaveLength(1);
+    expect(matches[0]?.session.id).toBe('2026-12-07-wed');
+    expect(matches[0]?.dayGap).toBe(1);
+    const count = data.sessions.length;
+    const applied = applyActivityMatch({
+      sessions: data.sessions,
+      logs: data.logs,
+      activity: matches[0]!.activity,
+      sessionId: wednesday.id,
+      logId: 'log-thu',
+      at: '2026-12-10T12:00:00.000Z',
+      applicationId: 'link-thu',
+    });
+    const linked = applied?.sessions.find((session) => session.id === wednesday.id);
+    expect(linked?.date).toBe('2026-12-09');
+    expect(linked?.plannedMetres).toBe(wednesday.plannedMetres);
+    expect(linked?.status).toBe('completed');
+    expect(applied?.sessions).toHaveLength(count);
+    expect(applied?.sessions.some((session) => session.date === '2026-12-10')).toBe(false);
+    expect(applied?.logs.find((log) => log.id === 'log-thu')?.actualMetres).toBe(8000);
+  });
+
+  it('keeps a same-day session ahead of a nearby one, and ignores a session more than three days away', () => {
+    const data = createInitialData();
+    const wednesday = data.sessions.find((session) => session.id === '2026-12-07-wed');
+    if (!wednesday) return;
+    data.activities.push({
+      id: 'act-wed',
+      dedupeKey: 'garmin:wed',
+      source: 'garmin',
+      kind: 'run',
+      date: wednesday.date,
+      name: 'Wednesday',
+      sport: 'Running',
+      distanceMetres: wednesday.plannedMetres ?? 8000,
+      durationSeconds: 2400,
+    });
+    const sameDay = suggestMatches(data.activities, data.sessions, [], []);
+    expect(sameDay[0]?.session.id).toBe(wednesday.id);
+    expect(sameDay[0]?.dayGap).toBe(0);
+    data.activities[0]!.date = '2026-10-01';
+    expect(suggestMatches(data.activities, data.sessions, [], [])).toHaveLength(0);
   });
 
   it('builds weekly distance and tiles from imported runs', () => {

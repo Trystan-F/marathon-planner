@@ -1,7 +1,10 @@
+import { daysBetween } from '../dates';
 import type { LocalDate, PlannedSession, RunLog, SessionStatus } from '../types';
 import type { ActivityApplication, MatchSuggestion, StoredActivity } from './activity';
 
 const RUN_SPORT = /run|trail|treadmill|track/i;
+/** How far a missed or still-planned session can sit from the run before it is not offered. */
+const NEARBY_DAYS = 3;
 
 export function suggestMatches(
   activities: readonly StoredActivity[],
@@ -20,18 +23,28 @@ export function suggestMatches(
   const suggestions: MatchSuggestion[] = [];
   for (const activity of runs) {
     if (applications.some((item) => item.activityId === activity.id && !item.undone)) continue;
-    const candidates = sessions.filter(
+    const sameDay = sessions.filter(
       (session) =>
         session.date === activity.date &&
         session.status !== 'cancelled' &&
         !usedSessions.has(session.id),
     );
-    const session = closestSession(candidates, activity.distanceMetres ?? 0);
+    let session = closestSession(sameDay, activity.distanceMetres ?? 0);
+    let dayGap = 0;
+    if (!session) {
+      const nearby = sessions.filter((item) => {
+        if (usedSessions.has(item.id) || !isOpenSession(item)) return false;
+        const gap = Math.abs(daysBetween(item.date, activity.date));
+        return gap >= 1 && gap <= NEARBY_DAYS;
+      });
+      session = closestNearby(nearby, activity);
+      if (session) dayGap = daysBetween(session.date, activity.date);
+    }
     if (!session) continue;
     const key = matchKey(activity.id, session.id);
     if (dismissedSet.has(key)) continue;
     usedSessions.add(session.id);
-    suggestions.push({ activity, session, plannedMetres: session.plannedMetres ?? null });
+    suggestions.push({ activity, session, plannedMetres: session.plannedMetres ?? null, dayGap });
   }
   return suggestions;
 }
@@ -114,12 +127,31 @@ export function undoActivityApplication(
   return { sessions: nextSessions, logs: nextLogs };
 }
 
+function isOpenSession(session: PlannedSession): boolean {
+  return session.status === 'planned' || session.status === 'skipped' || session.status === 'rescheduled';
+}
+
 function closestSession(sessions: readonly PlannedSession[], metres: number): PlannedSession | null {
   if (sessions.length === 0) return null;
   return [...sessions].sort((a, b) => {
     const gapA = Math.abs((a.plannedMetres ?? metres) - metres);
     const gapB = Math.abs((b.plannedMetres ?? metres) - metres);
     return gapA - gapB;
+  })[0] ?? null;
+}
+
+function closestNearby(sessions: readonly PlannedSession[], activity: StoredActivity): PlannedSession | null {
+  if (sessions.length === 0) return null;
+  const metres = activity.distanceMetres ?? 0;
+  return [...sessions].sort((a, b) => {
+    const dayA = Math.abs(daysBetween(a.date, activity.date));
+    const dayB = Math.abs(daysBetween(b.date, activity.date));
+    if (dayA !== dayB) return dayA - dayB;
+    const gapA = Math.abs((a.plannedMetres ?? metres) - metres);
+    const gapB = Math.abs((b.plannedMetres ?? metres) - metres);
+    if (gapA !== gapB) return gapA - gapB;
+    if (a.priority !== b.priority) return a.priority === 'core' ? -1 : 1;
+    return a.id < b.id ? -1 : 1;
   })[0] ?? null;
 }
 

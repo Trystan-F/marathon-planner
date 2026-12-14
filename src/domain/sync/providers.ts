@@ -179,10 +179,46 @@ async function garminAccess(store: SyncStore, fetchImpl: FetchLike, secrets: Pro
   return login.tokens.accessToken;
 }
 
+export type GarminExisting = {
+  workoutId?: number;
+  scheduleId?: number | null;
+  scheduledDate?: string;
+};
+
+export type GarminSendSuccess = {
+  ok: true;
+  key: string;
+  workoutId: number;
+  workoutScheduleId: number | null;
+  date: string;
+  /** True when an existing Garmin workout was updated instead of created. */
+  updated: boolean;
+  /** True when the stored workout was gone, so a new one was created. */
+  replaced: boolean;
+};
+
 export type GarminSendResult =
-  | { ok: true; workoutId: number; workoutScheduleId: number | null; date: string }
+  | GarminSendSuccess
   | { ok: false; code: 'mfa_required'; method: string; error: string };
 
+export type GarminBatchResult =
+  | { ok: false; code: 'mfa_required'; method: string; error: string }
+  | { ok: true; results: ({ ok: true } & Omit<GarminSendSuccess, 'ok'> | { ok: false; key: string; error: string })[] };
+
+export type GarminSendItem = {
+  key: string;
+  workout: GarminWorkout;
+  date: string;
+} & GarminExisting;
+
+/**
+ * Create or update a running workout, then make the calendar date match.
+ * A second send uses PUT on the stored workout id. The old calendar entry is
+ * removed before a new date is posted, so the same session does not stack.
+ * If Garmin no longer has that workout (HTTP 404), one new workout is created.
+ * Any other update failure stops there and does not create another workout.
+ * Not verified against a live Garmin account.
+ */
 export async function sendPlannedWorkout(
   store: SyncStore,
   fetchImpl: FetchLike,
@@ -190,7 +226,22 @@ export async function sendPlannedWorkout(
   workout: GarminWorkout,
   date: string,
   delayMs = 0,
+  existing?: GarminExisting,
 ): Promise<GarminSendResult> {
+  const batch = await sendPlannedWorkouts(store, fetchImpl, secrets, [{ key: 'session', workout, date, ...existing }], delayMs);
+  if (!batch.ok) return batch;
+  const first = batch.results[0];
+  if (!first || !first.ok) throw new Error(first && !first.ok ? first.error : 'Garmin send failed.');
+  return first;
+}
+
+export async function sendPlannedWorkouts(
+  store: SyncStore,
+  fetchImpl: FetchLike,
+  secrets: ProviderSecrets,
+  items: readonly GarminSendItem[],
+  delayMs = 0,
+): Promise<GarminBatchResult> {
   let access: string;
   try {
     access = await garminAccess(store, fetchImpl, secrets, delayMs);
@@ -207,37 +258,89 @@ export async function sendPlannedWorkout(
     }
     throw error;
   }
-  const scheduled = await createAndScheduleWorkout(fetchImpl, access, workout, date);
-  return { ok: true, ...scheduled };
+  const results: Extract<GarminBatchResult, { ok: true }>['results'] = [];
+  let stopped = false;
+  let stoppedMessage = '';
+  for (const item of items) {
+    if (stopped) {
+      results.push({ ok: false, key: item.key, error: stoppedMessage });
+      continue;
+    }
+    try {
+      const scheduled = await upsertAndSchedule(fetchImpl, access, item);
+      results.push({ ok: true, key: item.key, ...scheduled });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Garmin send failed.';
+      results.push({ ok: false, key: item.key, error: message });
+      if (/HTTP 429|rate limit/i.test(message)) {
+        stopped = true;
+        stoppedMessage = message;
+      }
+    }
+  }
+  return { ok: true, results };
 }
 
-async function createAndScheduleWorkout(
+async function upsertAndSchedule(
   fetchImpl: FetchLike,
   accessToken: string,
-  workout: GarminWorkout,
-  date: string,
-): Promise<{ workoutId: number; workoutScheduleId: number | null; date: string }> {
+  item: GarminSendItem,
+): Promise<Omit<GarminSendSuccess, 'ok' | 'key'>> {
   const headers = { ...garminApiHeaders(accessToken), 'Content-Type': 'application/json' };
-  const created = await fetchImpl(`${GARMIN_API}/workout-service/workout`, {
-    method: 'POST',
-    headers,
-    body: JSON.stringify(workout),
-  });
-  if (created.status === 429) throw new Error('Garmin rate limit reached (HTTP 429). Wait and send the workout again.');
-  if (created.status === 403) throw new Error('Garmin blocked the workout request (HTTP 403). A datacentre address is often refused.');
-  const createdBody = await readJsonObject(created);
-  const workoutId = typeof createdBody.workoutId === 'number' ? createdBody.workoutId : Number(createdBody.workoutId);
-  if (!created.ok || !Number.isFinite(workoutId)) throw new Error(`Garmin did not create the workout (HTTP ${created.status}).`);
+  let workoutId = item.workoutId;
+  let updated = false;
+  let replaced = false;
+  if (workoutId != null) {
+    const put = await fetchImpl(`${GARMIN_API}/workout-service/workout/${workoutId}`, {
+      method: 'PUT',
+      headers,
+      body: JSON.stringify({ ...item.workout, workoutId }),
+    });
+    if (put.status === 429) throw new Error('Garmin rate limit reached (HTTP 429). Wait and send the workout again.');
+    if (put.status === 403) throw new Error('Garmin blocked the workout update (HTTP 403). A datacentre address is often refused.');
+    if (put.status === 404) {
+      workoutId = undefined;
+      replaced = true;
+    } else if (!put.ok) {
+      throw new Error(`Garmin did not update workout ${item.workoutId} (HTTP ${put.status}). No second workout was created.`);
+    } else {
+      updated = true;
+    }
+  }
+  if (workoutId == null) {
+    const created = await fetchImpl(`${GARMIN_API}/workout-service/workout`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(item.workout),
+    });
+    if (created.status === 429) throw new Error('Garmin rate limit reached (HTTP 429). Wait and send the workout again.');
+    if (created.status === 403) throw new Error('Garmin blocked the workout request (HTTP 403). A datacentre address is often refused.');
+    const createdBody = await readJsonObject(created);
+    const createdId = typeof createdBody.workoutId === 'number' ? createdBody.workoutId : Number(createdBody.workoutId);
+    if (!created.ok || !Number.isFinite(createdId)) throw new Error(`Garmin did not create the workout (HTTP ${created.status}).`);
+    workoutId = createdId;
+  }
+  const sameDate = updated && item.scheduleId != null && item.scheduledDate === item.date;
+  if (sameDate) {
+    return { workoutId, workoutScheduleId: item.scheduleId ?? null, date: item.date, updated: true, replaced: false };
+  }
+  if (item.scheduleId != null) {
+    const removed = await fetchImpl(`${GARMIN_API}/workout-service/schedule/${item.scheduleId}`, { method: 'DELETE', headers });
+    if (removed.status === 429) throw new Error(`Workout ${workoutId} was updated, but Garmin rate limited the date change (HTTP 429).`);
+    if (!removed.ok && removed.status !== 404) {
+      throw new Error(`Workout ${workoutId} was updated, but Garmin did not clear the old calendar date (HTTP ${removed.status}). No second workout was created.`);
+    }
+  }
   const scheduled = await fetchImpl(`${GARMIN_API}/workout-service/schedule/${workoutId}`, {
     method: 'POST',
     headers,
-    body: JSON.stringify({ date }),
+    body: JSON.stringify({ date: item.date }),
   });
-  if (scheduled.status === 429) throw new Error(`Workout ${workoutId} was created, but Garmin rate limited scheduling (HTTP 429).`);
+  if (scheduled.status === 429) throw new Error(`Workout ${workoutId} was saved, but Garmin rate limited scheduling (HTTP 429).`);
   const scheduledBody = await readJsonObject(scheduled);
-  if (!scheduled.ok) throw new Error(`Workout ${workoutId} was created, but Garmin did not schedule it (HTTP ${scheduled.status}).`);
+  if (!scheduled.ok) throw new Error(`Workout ${workoutId} was saved, but Garmin did not schedule it (HTTP ${scheduled.status}).`);
   const scheduleId = typeof scheduledBody.workoutScheduleId === 'number' ? scheduledBody.workoutScheduleId : null;
-  return { workoutId, workoutScheduleId: scheduleId, date };
+  return { workoutId, workoutScheduleId: scheduleId, date: item.date, updated, replaced };
 }
 
 async function readJsonObject(response: Response): Promise<Record<string, unknown>> {
