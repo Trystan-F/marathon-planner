@@ -3,7 +3,8 @@ import { computed, reactive, ref } from 'vue';
 import { RouterLink } from 'vue-router';
 import PaceText from '../components/PaceText.vue';
 import { addDays, isValidDate, weekdayIndex } from '../domain/dates';
-import { formatKm, formatUkDate, formatUkShort, weekdayShort } from '../domain/format';
+import { formatKm, formatUkDate, formatUkShort, parseKm, weekdayShort } from '../domain/format';
+import type { AddedRunType } from '../domain/sessionEdit';
 import { primaryPace } from '../domain/workout';
 import { sportLoads } from '../domain/sportLoad';
 import { uid } from '../domain/ids';
@@ -14,13 +15,24 @@ import type { LocalDate, PlannedSession } from '../domain/types';
 
 const planner = usePlanner();
 const mode = ref<'week' | 'block'>('week');
-const sheet = ref<'closed' | 'block' | 'cross'>('closed');
+const sheet = ref<'closed' | 'block' | 'cross' | 'run' | 'distance'>('closed');
 const cursor = ref(activeWeekStart(planner.today, planner.data.weeks));
 const dragging = ref<string | null>(null);
 const pending = ref<{ session: PlannedSession; date: LocalDate; warnings: string[] } | null>(null);
 const blockError = ref('');
 const crossError = ref('');
 const fourthMessage = ref('');
+const distanceTarget = ref<PlannedSession | null>(null);
+const distanceKm = ref('');
+const distanceError = ref('');
+const runWarnings = ref<string[]>([]);
+const runError = ref('');
+const runForm = reactive({
+  date: planner.today,
+  type: 'easy' as AddedRunType,
+  distance: '8',
+  notes: '',
+});
 
 const blockForm = reactive({ start: planner.today, end: planner.today, kind: 'travel' as 'holiday' | 'travel' | 'ski' | 'unavailable', notes: '' });
 const crossForm = reactive({
@@ -139,6 +151,58 @@ function addEasy(date: LocalDate): void {
   fourthMessage.value = planner.addFourth(date) ?? 'Added an optional easy run. It is not expected.';
 }
 
+function openDistance(session: PlannedSession): void {
+  distanceTarget.value = session;
+  distanceKm.value = session.plannedMetres != null ? String(session.plannedMetres / 1000) : '';
+  distanceError.value = '';
+  sheet.value = 'distance';
+}
+
+function saveDistance(): void {
+  if (!distanceTarget.value) return;
+  const metres = parseKm(distanceKm.value);
+  if (metres == null || metres <= 0) {
+    distanceError.value = 'Enter the distance in kilometres.';
+    return;
+  }
+  const error = planner.setSessionDistance(distanceTarget.value.id, metres);
+  if (error) {
+    distanceError.value = error;
+    return;
+  }
+  sheet.value = 'closed';
+}
+
+function openRun(date: LocalDate): void {
+  runForm.date = date;
+  runForm.type = 'easy';
+  runForm.distance = '8';
+  runForm.notes = '';
+  runWarnings.value = [];
+  runError.value = '';
+  sheet.value = 'run';
+}
+
+function saveRun(anyway: boolean): void {
+  runError.value = '';
+  if (!isValidDate(runForm.date)) {
+    runError.value = 'Use a real date.';
+    return;
+  }
+  const metres = parseKm(runForm.distance);
+  if (metres == null || metres <= 0) {
+    runError.value = 'Enter the distance in kilometres.';
+    return;
+  }
+  const result = planner.addPlannedRun({ date: runForm.date, type: runForm.type, metres, notes: runForm.notes }, anyway);
+  if (!result.ok) {
+    runWarnings.value = result.warnings ?? [];
+    runError.value = result.warnings ? '' : result.reason;
+    return;
+  }
+  sheet.value = 'closed';
+}
+
 const blockWeeks = computed(() =>
   planner.data.weeks.map((item) => ({
     week: item,
@@ -170,6 +234,7 @@ const maxPlanned = computed(() => Math.max(1, ...blockWeeks.value.map((item) => 
         <button type="button" class="btn btn-secondary" @click="shift(-1)">Previous</button>
         <button type="button" class="btn btn-secondary" @click="cursor = activeWeekStart(planner.today, planner.data.weeks)">This week</button>
         <button type="button" class="btn btn-secondary" @click="shift(1)">Next</button>
+        <button type="button" class="btn btn-secondary" @click="openRun(cursor)">Add run</button>
       </div>
       <section class="card stack">
         <div class="session-top">
@@ -219,7 +284,7 @@ const maxPlanned = computed(() => Math.max(1, ...blockWeeks.value.map((item) => 
               </span>
               <PaceText v-if="primaryPace(session.steps)" :fast="primaryPace(session.steps)?.fastSecPerKm" :slow="primaryPace(session.steps)?.slowSecPerKm" />
             </RouterLink>
-            <span class="metric">{{ session.plannedMetres != null ? formatKm(session.plannedMetres) + ' km' : '—' }}</span>
+            <button type="button" class="btn btn-tertiary" @click="openDistance(session)">{{ session.plannedMetres != null ? formatKm(session.plannedMetres) + ' km' : 'Distance' }}</button>
           </div>
         </section>
       </div>
@@ -244,7 +309,7 @@ const maxPlanned = computed(() => Math.max(1, ...blockWeeks.value.map((item) => 
       </article>
     </template>
 
-    <div v-if="sheet !== 'closed'" class="modal-back" @click.self="sheet = 'closed'">
+    <div v-if="sheet === 'block' || sheet === 'cross'" class="modal-back" @click.self="sheet = 'closed'">
       <div class="modal" role="dialog" aria-modal="true" aria-labelledby="add-title">
         <div class="segment" role="group" aria-label="What to add">
           <button type="button" :aria-pressed="sheet === 'block'" @click="sheet = 'block'">Time off</button>
@@ -307,6 +372,47 @@ const maxPlanned = computed(() => Math.max(1, ...blockWeeks.value.map((item) => 
         <p v-if="fourthMessage" class="fine">{{ fourthMessage }}</p>
         <button type="button" class="btn btn-secondary" @click="sheet = 'closed'">Close</button>
       </div>
+    </div>
+
+    <div v-if="sheet === 'distance'" class="modal-back" @click.self="sheet = 'closed'">
+      <form class="modal stack" role="dialog" aria-modal="true" aria-labelledby="distance-title" @submit.prevent="saveDistance">
+        <h2 id="distance-title">Edit distance</h2>
+        <p class="fine">Work steps stay as they are. Warm-up and cool-down, or the easy running, change so the total matches. A logged run is not changed, and Garmin is not updated until you send again.</p>
+        <label class="field"><span>Distance (km)</span><input v-model="distanceKm" inputmode="decimal" /></label>
+        <p v-if="distanceError" class="error" role="alert">{{ distanceError }}</p>
+        <div class="cluster">
+          <button type="submit" class="btn btn-primary">Save distance</button>
+          <button type="button" class="btn btn-secondary" @click="sheet = 'closed'">Close</button>
+        </div>
+      </form>
+    </div>
+
+    <div v-if="sheet === 'run'" class="modal-back" @click.self="sheet = 'closed'">
+      <form class="modal stack" role="dialog" aria-modal="true" aria-labelledby="run-title" @submit.prevent="saveRun(false)">
+        <h2 id="run-title">Add a run</h2>
+        <p class="fine">This is a normal planned run. It can be moved, skipped, logged and sent to Garmin. It does not add missed distance onto another day.</p>
+        <label class="field"><span>Date</span><input v-model="runForm.date" type="date" /></label>
+        <label class="field">
+          <span>Type</span>
+          <select v-model="runForm.type">
+            <option value="easy">Easy</option>
+            <option value="long">Long</option>
+            <option value="steady">Steady</option>
+            <option value="threshold">Threshold</option>
+          </select>
+        </label>
+        <label class="field"><span>Distance (km)</span><input v-model="runForm.distance" inputmode="decimal" /></label>
+        <label class="field"><span>Notes, optional</span><input v-model="runForm.notes" /></label>
+        <ul v-if="runWarnings.length">
+          <li v-for="warning in runWarnings" :key="warning">{{ warning }}</li>
+        </ul>
+        <p v-if="runError" class="error" role="alert">{{ runError }}</p>
+        <div class="cluster">
+          <button v-if="runWarnings.length" type="button" class="btn btn-primary" @click="saveRun(true)">Add anyway</button>
+          <button v-else type="submit" class="btn btn-primary">Add run</button>
+          <button type="button" class="btn btn-secondary" @click="sheet = 'closed'">Close</button>
+        </div>
+      </form>
     </div>
 
     <div v-if="pending" class="modal-back" @click.self="pending = null">

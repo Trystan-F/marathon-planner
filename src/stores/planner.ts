@@ -3,6 +3,7 @@ import { computed, ref, watch } from 'vue';
 import { applyProposal, evaluate, findActiveFlags, toEngineInput, undoChange } from '../domain/adapt';
 import { parseBackup } from '../domain/backup';
 import { addDays, todayIso, weekStartMonday } from '../domain/dates';
+import { formatKm } from '../domain/format';
 import { uid } from '../domain/ids';
 import { createInitialData } from '../domain/initial';
 import { assessReadiness } from '../domain/readiness';
@@ -11,7 +12,8 @@ import type { ImportFile } from '../domain/imports/activity';
 import { applyActivityMatch, matchKey, suggestMatches, undoActivityApplication } from '../domain/imports/match';
 import { mergeActivities } from '../domain/imports/merge';
 import { assignDefaultShoe } from '../domain/shoes';
-import { addOptionalEasyRun, setWeekMode } from '../domain/schedule';
+import { buildAddedRun, distanceEditAllowed, rescaleSessionDistance, type AddedRunType } from '../domain/sessionEdit';
+import { addOptionalEasyRun, moveWarnings, setWeekMode } from '../domain/schedule';
 import { applySyncResult } from '../domain/sync/apply';
 import { disconnectProvider, pullSync, startWhoopConnect, submitGarminCode } from '../domain/sync/client';
 import { createBrowserStore, readAppData, writeAppData, type KeyValueStore } from '../domain/storage';
@@ -127,7 +129,13 @@ export const usePlanner = defineStore('planner', () => {
     allowPersist = true;
   }
 
-  function remember(summary: string, reason: string, snapshots: PlanChange['sessionSnapshots'], raceSnapshot?: AppData['race']): void {
+  function remember(
+    summary: string,
+    reason: string,
+    snapshots: PlanChange['sessionSnapshots'],
+    raceSnapshot?: AppData['race'],
+    addedSessionIds?: string[],
+  ): void {
     data.value.changes.unshift({
       id: uid('change'),
       at: new Date().toISOString(),
@@ -135,6 +143,7 @@ export const usePlanner = defineStore('planner', () => {
       reason,
       sessionSnapshots: snapshots.map((session) => clonePlain(session)),
       ...(raceSnapshot ? { raceSnapshot: clonePlain(raceSnapshot) } : {}),
+      ...(addedSessionIds && addedSessionIds.length > 0 ? { addedSessionIds: [...addedSessionIds] } : {}),
       undone: false,
     });
   }
@@ -333,7 +342,87 @@ export const usePlanner = defineStore('planner', () => {
     if (!result.ok) return result.reason;
     result.session.id = uid('extra');
     data.value.sessions.push(result.session);
+    remember(
+      `Added an optional easy run on ${date}`,
+      'You added an extra easy run. It is not expected, and it is not catch-up mileage.',
+      [],
+      undefined,
+      [result.session.id],
+    );
     return null;
+  }
+
+  function setSessionDistance(sessionId: string, metres: number): string | null {
+    const current = data.value.sessions.find((session) => session.id === sessionId);
+    if (!current) return 'That session is not on this device.';
+    const allowed = distanceEditAllowed(current, today.value, data.value.logs);
+    if (!allowed.ok) return allowed.reason;
+    const scaled = rescaleSessionDistance(current, metres);
+    if (!scaled.ok) return scaled.reason;
+    const before = clonePlain(current);
+    const index = data.value.sessions.findIndex((session) => session.id === sessionId);
+    data.value.sessions[index] = scaled.session;
+    remember(
+      `Changed ${before.date} from ${formatKm(before.plannedMetres ?? 0)} km to ${formatKm(metres)} km`,
+      'You changed the planned distance. Logged runs were left as they are. If this session is already on Garmin, send it again. Nothing was pushed.',
+      [before],
+    );
+    return null;
+  }
+
+  function addPlannedRun(
+    input: { date: LocalDate; type: AddedRunType; metres: number; notes?: string },
+    anyway: boolean,
+  ): { ok: true } | { ok: false; reason: string; warnings?: string[] } {
+    const id = uid('added');
+    const built = buildAddedRun({
+      id,
+      date: input.date,
+      type: input.type,
+      metres: input.metres,
+      notes: input.notes,
+      presets: data.value.profile.pacePresets,
+    });
+    if (!built.ok) return { ok: false, reason: built.reason };
+    const warnings = moveWarnings({
+      session: built.session,
+      newDate: input.date,
+      sessions: data.value.sessions,
+      commitments: data.value.commitments,
+      overrides: data.value.overrides,
+    });
+    if (warnings.length > 0 && !anyway) return { ok: false, reason: warnings[0] ?? 'Check this day first.', warnings };
+    data.value.sessions.push(built.session);
+    remember(
+      `Added a ${built.session.type} run on ${input.date}`,
+      'You added a run. It is not catch-up mileage from a missed session.',
+      [],
+      undefined,
+      [built.session.id],
+    );
+    return { ok: true };
+  }
+
+  function deleteAddedRun(sessionId: string): string | null {
+    const current = data.value.sessions.find((session) => session.id === sessionId);
+    if (!current) return 'That session is not on this device.';
+    if (!current.userAdded) return 'Only a run you added can be removed. Skip a planned session instead of deleting it.';
+    const allowed = distanceEditAllowed(current, today.value, data.value.logs);
+    if (!allowed.ok) return allowed.reason;
+    const before = clonePlain(current);
+    data.value.sessions = data.value.sessions.filter((session) => session.id !== sessionId);
+    remember(
+      `Removed the run on ${before.date}`,
+      'You removed a run you had added. Its distance is not moved onto another day.',
+      [before],
+    );
+    return null;
+  }
+
+  function markGarminSent(sessionId: string): void {
+    const session = data.value.sessions.find((item) => item.id === sessionId);
+    if (!session) return;
+    session.garminSend = { sent: true, needsResend: false };
   }
 
   function importBackup(raw: string): string | null {
@@ -437,6 +526,10 @@ export const usePlanner = defineStore('planner', () => {
     removeOverride,
     addCross,
     removeCross,
+    setSessionDistance,
+    addPlannedRun,
+    deleteAddedRun,
+    markGarminSent,
     importActivityFiles,
     confirmActivityMatch,
     dismissActivityMatch,

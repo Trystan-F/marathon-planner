@@ -5,7 +5,7 @@ import { isValidDate } from '../domain/dates';
 import { estimatedSessionSeconds } from '../domain/completion';
 import { breakfastReminder, estimateFuel, fuelBand, waterReminder } from '../domain/fuel';
 import PaceText from '../components/PaceText.vue';
-import { formatDuration, formatKm, formatUkDate, weekdayLong } from '../domain/format';
+import { formatDuration, formatKm, formatUkDate, parseKm, weekdayLong } from '../domain/format';
 import { RUN_LABEL, sessionStatusLabel } from '../domain/labels';
 import { paceSecondsPerKm } from '../domain/pace';
 import { moveWarnings } from '../domain/schedule';
@@ -19,6 +19,9 @@ import type { WorkoutStep } from '../domain/types';
 const route = useRoute();
 const planner = usePlanner();
 const copyState = ref('');
+const distanceOpen = ref(false);
+const distanceKm = ref('');
+const distanceError = ref('');
 const garminStatus = ref<'' | 'sending' | 'done' | 'error' | 'mfa'>('');
 const garminMessage = ref('');
 const mfaCode = ref('');
@@ -128,6 +131,7 @@ async function sendGarmin(): Promise<void> {
       garminMessage.value = result.body.error;
       return;
     }
+    planner.markGarminSent(session.value.id);
     garminStatus.value = 'done';
     garminMessage.value = `Sent. Workout ${result.body.workoutId} is on ${result.body.date} in Garmin Connect. Sync the watch, or use Send to device in Garmin Connect.`;
   } catch {
@@ -185,6 +189,33 @@ function confirmMove(): void {
 function saveNotes(): void {
   if (!session.value) return;
   planner.updateNotes(session.value.id, notes.value);
+}
+
+function openDistance(): void {
+  if (!session.value) return;
+  distanceKm.value = session.value.plannedMetres != null ? String(session.value.plannedMetres / 1000) : '';
+  distanceError.value = '';
+  distanceOpen.value = true;
+}
+
+function saveDistance(): void {
+  if (!session.value) return;
+  const metres = parseKm(distanceKm.value);
+  if (metres == null || metres <= 0) {
+    distanceError.value = 'Enter the distance in kilometres.';
+    return;
+  }
+  const error = planner.setSessionDistance(session.value.id, metres);
+  if (error) {
+    distanceError.value = error;
+    return;
+  }
+  distanceOpen.value = false;
+}
+
+function removeAdded(): void {
+  if (!session.value) return;
+  distanceError.value = planner.deleteAddedRun(session.value.id) ?? '';
 }
 </script>
 
@@ -246,6 +277,7 @@ function saveNotes(): void {
       <label class="field"><span>Garmin verification code ({{ mfaMethod }})</span><input v-model="mfaCode" inputmode="numeric" autocomplete="one-time-code" /></label>
       <button class="btn btn-primary" type="submit">Verify and send</button>
     </form>
+    <p v-if="session.garminSend?.needsResend" class="banner banner-warn" role="status">Distance changed after this was sent. Send to Garmin again. Nothing was pushed to the watch.</p>
     <p class="fine">Copy the steps into Garmin Connect yourself, or download the .FIT file. Send to Garmin uses the worker in Settings → Connections and does not put a Garmin password in this browser.</p>
     <pre v-if="copyState" class="card fine">{{ copyState }}</pre>
 
@@ -268,6 +300,9 @@ function saveNotes(): void {
 
     <section class="card stack no-print">
       <h2>Change this session</h2>
+      <button type="button" class="btn btn-secondary" @click="openDistance">Edit distance</button>
+      <button v-if="session.userAdded" type="button" class="btn btn-secondary" @click="removeAdded">Remove this run</button>
+      <p v-if="distanceError && !distanceOpen" class="error" role="alert">{{ distanceError }}</p>
       <label class="field"><span>Move to</span><input v-model="moveDate" type="date" /></label>
       <div class="cluster">
         <button type="button" class="btn btn-secondary" @click="previewMove">Check and move</button>
@@ -279,6 +314,19 @@ function saveNotes(): void {
       <button v-if="warnings.length" type="button" class="btn btn-primary" @click="confirmMove">Move anyway</button>
       <label class="field"><span>Notes</span><textarea v-model="notes" @change="saveNotes" /></label>
     </section>
+
+    <div v-if="distanceOpen" class="modal-back no-print" @click.self="distanceOpen = false">
+      <form class="modal stack" role="dialog" aria-modal="true" aria-labelledby="distance-title" @submit.prevent="saveDistance">
+        <h2 id="distance-title">Edit distance</h2>
+        <p class="fine">Work steps stay as they are. Warm-up and cool-down, or the easy running, change so the total matches. A logged run is not changed, and Garmin is not updated until you send again.</p>
+        <label class="field"><span>Distance (km)</span><input v-model="distanceKm" inputmode="decimal" /></label>
+        <p v-if="distanceError" class="error" role="alert">{{ distanceError }}</p>
+        <div class="cluster">
+          <button type="submit" class="btn btn-primary">Save distance</button>
+          <button type="button" class="btn btn-secondary" @click="distanceOpen = false">Close</button>
+        </div>
+      </form>
+    </div>
 
     <section v-if="logs.length" class="card stack">
       <h2>Logged</h2>
