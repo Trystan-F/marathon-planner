@@ -13,6 +13,7 @@ import { applyActivityMatch, matchKey, suggestMatches, undoActivityApplication }
 import { mergeActivities } from '../domain/imports/merge';
 import { assignDefaultShoe } from '../domain/shoes';
 import { buildAddedRun, distanceEditAllowed, rescaleSessionDistance, type AddedRunType } from '../domain/sessionEdit';
+import { applyEditedSteps } from '../domain/stepEdit';
 import { addOptionalEasyRun, moveWarnings, setWeekMode } from '../domain/schedule';
 import { applySyncResult } from '../domain/sync/apply';
 import { disconnectProvider, pullSync, startWhoopConnect, submitGarminCode } from '../domain/sync/client';
@@ -28,6 +29,7 @@ import type {
   Proposal,
   RaceResult,
   RunLog,
+  WorkoutBlock,
 } from '../domain/types';
 
 function clonePlain<T>(value: T): T {
@@ -370,6 +372,24 @@ export const usePlanner = defineStore('planner', () => {
     return null;
   }
 
+  function setSessionSteps(sessionId: string, steps: readonly WorkoutBlock[]): string | null {
+    const current = data.value.sessions.find((session) => session.id === sessionId);
+    if (!current) return 'That session is not on this device.';
+    const allowed = distanceEditAllowed(current, today.value, data.value.logs);
+    if (!allowed.ok) return allowed.reason;
+    const edited = applyEditedSteps(current, steps);
+    if (!edited.ok) return edited.reason;
+    const before = clonePlain(current);
+    const index = data.value.sessions.findIndex((session) => session.id === sessionId);
+    data.value.sessions[index] = edited.session;
+    remember(
+      `Edited the steps on ${before.date}`,
+      'You edited the steps. Logged runs were left as they are. If this session is already on Garmin, send it again. Nothing was pushed.',
+      [before],
+    );
+    return null;
+  }
+
   function addPlannedRun(
     input: { date: LocalDate; type: AddedRunType; metres: number; notes?: string },
     anyway: boolean,
@@ -527,6 +547,7 @@ export const usePlanner = defineStore('planner', () => {
     addCross,
     removeCross,
     setSessionDistance,
+    setSessionSteps,
     addPlannedRun,
     deleteAddedRun,
     markGarminSent,
