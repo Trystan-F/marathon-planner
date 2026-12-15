@@ -5,21 +5,24 @@ import { isValidDate } from '../domain/dates';
 import { estimatedSessionSeconds } from '../domain/completion';
 import { breakfastReminder, estimateFuel, fuelBand, waterReminder } from '../domain/fuel';
 import PaceText from '../components/PaceText.vue';
+import StepEditor from '../components/StepEditor.vue';
 import { formatDuration, formatKm, formatUkDate, parseKm, weekdayLong } from '../domain/format';
 import { RUN_LABEL, sessionStatusLabel } from '../domain/labels';
 import { paceSecondsPerKm } from '../domain/pace';
 import { moveWarnings } from '../domain/schedule';
+import { distanceEditAllowed } from '../domain/sessionEdit';
 import { fitFileName, sessionToFitFile } from '../domain/fitWorkout';
 import { sessionToGarminWorkout } from '../domain/garminWorkout';
 import { sendGarminWorkout, submitGarminCode } from '../domain/sync/client';
 import { primaryPace, stepParts, workoutToPlainText } from '../domain/workout';
 import { usePlanner } from '../stores/planner';
-import type { WorkoutStep } from '../domain/types';
+import type { WorkoutBlock, WorkoutStep } from '../domain/types';
 
 const route = useRoute();
 const planner = usePlanner();
 const copyState = ref('');
 const distanceOpen = ref(false);
+const stepsOpen = ref(false);
 const distanceKm = ref('');
 const distanceError = ref('');
 const garminStatus = ref<'' | 'sending' | 'done' | 'error' | 'mfa'>('');
@@ -191,6 +194,27 @@ function saveNotes(): void {
   planner.updateNotes(session.value.id, notes.value);
 }
 
+function openSteps(): void {
+  if (!session.value) return;
+  const allowed = distanceEditAllowed(session.value, planner.today, planner.data.logs);
+  if (!allowed.ok) {
+    distanceError.value = allowed.reason;
+    return;
+  }
+  distanceError.value = '';
+  stepsOpen.value = true;
+}
+
+function saveSteps(steps: WorkoutBlock[]): void {
+  if (!session.value) return;
+  const error = planner.setSessionSteps(session.value.id, steps);
+  if (error) {
+    distanceError.value = error;
+    return;
+  }
+  stepsOpen.value = false;
+}
+
 function openDistance(): void {
   if (!session.value) return;
   distanceKm.value = session.value.plannedMetres != null ? String(session.value.plannedMetres / 1000) : '';
@@ -277,7 +301,7 @@ function removeAdded(): void {
       <label class="field"><span>Garmin verification code ({{ mfaMethod }})</span><input v-model="mfaCode" inputmode="numeric" autocomplete="one-time-code" /></label>
       <button class="btn btn-primary" type="submit">Verify and send</button>
     </form>
-    <p v-if="session.garminSend?.needsResend" class="banner banner-warn" role="status">Distance changed after this was sent. Send to Garmin again. Nothing was pushed to the watch.</p>
+    <p v-if="session.garminSend?.needsResend" class="banner banner-warn" role="status">This session changed after it was sent. Send to Garmin again. Nothing was pushed to the watch.</p>
     <p class="fine">Copy the steps into Garmin Connect yourself, or download the .FIT file. Send to Garmin uses the worker in Settings → Connections and does not put a Garmin password in this browser.</p>
     <pre v-if="copyState" class="card fine">{{ copyState }}</pre>
 
@@ -300,6 +324,7 @@ function removeAdded(): void {
 
     <section class="card stack no-print">
       <h2>Change this session</h2>
+      <button type="button" class="btn btn-secondary" @click="openSteps">Edit steps</button>
       <button type="button" class="btn btn-secondary" @click="openDistance">Edit distance</button>
       <button v-if="session.userAdded" type="button" class="btn btn-secondary" @click="removeAdded">Remove this run</button>
       <p v-if="distanceError && !distanceOpen" class="error" role="alert">{{ distanceError }}</p>
@@ -314,6 +339,10 @@ function removeAdded(): void {
       <button v-if="warnings.length" type="button" class="btn btn-primary" @click="confirmMove">Move anyway</button>
       <label class="field"><span>Notes</span><textarea v-model="notes" @change="saveNotes" /></label>
     </section>
+
+    <div v-if="stepsOpen && session" class="modal-back no-print" @click.self="stepsOpen = false">
+      <StepEditor :steps="session.steps" :presets="planner.data.profile.pacePresets" @close="stepsOpen = false" @save="saveSteps" />
+    </div>
 
     <div v-if="distanceOpen" class="modal-back no-print" @click.self="distanceOpen = false">
       <form class="modal stack" role="dialog" aria-modal="true" aria-labelledby="distance-title" @submit.prevent="saveDistance">
